@@ -20,8 +20,12 @@
 ## Setup commands
 
 - Install: `pnpm install --frozen-lockfile`（**pnpm workspace**，依赖里有 `workspace:*`，npm 不认）
+- ⚠️ **跑验证前先 `pnpm install --frozen-lockfile`** —— worktree 的 `node_modules` **不跟分支更新**，
+  切了分支 / 拉了新代码后它可能还是旧的（2026-12-02 实测：worktree 里装的是 11-12 的依赖，
+  `apps/web` 报 `Cannot find module 'qrcode'` —— 那**不是代码坏了**，是依赖没装全）。
+  **别把「依赖没装全」误判成「代码坏了」。**
 - Test: `npm test`（CI 同款；2026-12-02 实测 23 文件 / 306 通过 / 0 失败）
-- Typecheck: `npm run typecheck`
+- Typecheck: `npm run typecheck`（2026-12-02 起 9 个包全过）
 - 引文降级自测: `npm run citation:selftest`
 - 追问模块自测: `npm run ask:selftest`
 - 眼镜端手势回归: `node apps/rokid-agent/scripts/simulate-interaction-chain.mjs`（页面级，40/40）

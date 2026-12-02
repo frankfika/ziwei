@@ -38,6 +38,19 @@ export const TIMEOUTS = {
 };
 
 /**
+ * 带**失败类型标记**的 Error。
+ *
+ * 为什么要在 Error 上挂标记：超时和 5xx 的重试策略不一样
+ * （超时重试等于把用户已经等过的 120s 再翻一倍，5xx / 网络抖动才值得再来一次），
+ * 而两者的 `message` 文本不可靠 ⇒ 用布尔标记区分，见 `requestAsk`。
+ *
+ * ⚠️ 这两个属性**运行时真实存在**（下面三处就在赋值），
+ *   所以用 `@typedef` 把类型补出来 —— 既不是 `any`，也不是类型幻觉。
+ *
+ * @typedef {Error & { isServerError?: boolean, isTimeout?: boolean }} ApiError
+ */
+
+/**
  * 用 AbortController 给 fetch 加超时。
  *
  * @param {string} url
@@ -51,6 +64,7 @@ async function fetchWithTimeout(url, options = {}) {
   try {
     const response = await fetch(url, { ...init, signal: controller.signal });
     if (!response.ok) {
+      /** @type {ApiError} */
       const err = new Error(`HTTP ${response.status}`);
       /** 5xx 值得重试（服务端瞬时过载），4xx 不值得（请求本身有问题） */
       err.isServerError = response.status >= 500;
@@ -64,6 +78,7 @@ async function fetchWithTimeout(url, options = {}) {
      * 网络抖动 / 5xx 才是「再来一次就好」的情况。
      */
     if (err && err.name === 'AbortError') {
+      /** @type {ApiError} */
       const timeoutErr = new Error(`请求超时（${timeout}ms）`);
       timeoutErr.isTimeout = true;
       throw timeoutErr;
@@ -103,6 +118,7 @@ export async function postJson(path, payload, timeout = 10000) {
       });
       const status = res && res.statusCode;
       if (status && status >= 400) {
+        /** @type {ApiError} */
         const err = new Error(`HTTP ${status}`);
         err.isServerError = status >= 500;
         throw err;

@@ -298,7 +298,7 @@ export function cellAt(cells, branch) {
  * 完整宫名在盘面格子和中宫焦点行里都有，缩略带只是**上下文提示**，
  * 不承担识别职责 —— 所以可以省字，但不能省到认不出来。
  *
- * @param {string} name 完整宫名
+ * @param {unknown} name 完整宫名（非字符串一律当空串处理，运行时就是这么兜的）
  * @returns {string} 短名
  */
 export function shortPalaceName(name) {

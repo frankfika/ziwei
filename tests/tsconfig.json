@@ -4,6 +4,23 @@
     "baseUrl": ".",
     "types": ["node"],
     "allowImportingTsExtensions": true,
+    /**
+     * 眼镜端的 `lib/*.js` 是**纯 ESM 的 JavaScript**（AIUI 工程不允许装 npm 包，
+     * 所以那边没有 .d.ts）。测试直接 import 这些模块，于是撞上两件事：
+     *
+     *  ① TS7016「找不到声明文件」—— 模块不在 program 里，TS 只能退化成 `any`；
+     *  ② 退化成 `any` 之后，`.map((p) => p.t)` 的回调参数就**推不出类型**，
+     *     strict 模式直接报 TS7006 隐式 any。
+     *
+     * 修法：把 `lib/*.js` **本身**拉进 program（`allowJs`），让 TS 直接读源码 +
+     * 读 JSDoc 推断类型。这样声明和实现永远同源，不会漂移。
+     *
+     * ⚠️ `checkJs: false` 是故意的：JS 文件只用来**推断类型**，
+     *    不在本 program 里重复做类型检查 —— 那是 `apps/rokid-agent/tsconfig.json`
+     *    的职责（那边 `checkJs: true` + `strict: false`）。
+     */
+    "allowJs": true,
+    "checkJs": false,
     "paths": {
       "@ziwei/chart-engine": ["../packages/chart-engine/src/index.ts"],
       "@ziwei/chart-engine/engine/lunar-solar.ts": ["../packages/chart-engine/src/engine/lunar-solar.ts"],
@@ -13,6 +30,8 @@
   },
   "include": [
     "**/*.ts",
+    "../apps/rokid-agent/lib/**/*.js",
+    "../apps/rokid-agent/types/**/*.d.ts",
     "../packages/chart-engine/src/engine/lunar-javascript.d.ts"
   ],
   "exclude": ["node_modules"]

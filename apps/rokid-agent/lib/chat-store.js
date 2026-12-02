@@ -113,6 +113,43 @@ export function normalizeQuestion(text, max = QUESTION_MAX) {
 * ------------------------------------------------------------------ */
 
 /**
+* 一轮对话的**内部形状**（`createTurn` 造出来的那个对象）。
+*
+* ⚠️ 这套 typedef 只描述**类型**，不产生任何运行时代码 ——
+*   `createTurn` 的返回值一个字没改。
+*
+* @typedef {Object} Turn
+* @property {string} id 一轮的稳定标识（ink:for 的 key 用它）
+* @property {string} question 规整后的问题
+* @property {string} kind `reading`（数据集原文）/ `ask`（模型推演）
+* @property {string} focus 焦点说明（宫位 · 时间层）
+* @property {string} answer 回答正文
+* @property {string} citation 引文形态标注（降级模式下有值）
+* @property {boolean} pending 等待服务端回答中
+* @property {boolean} failed 回答失败（界面上给「重试」入口）
+*/
+
+/**
+* 一轮对话的**视图模型**（`viewTurn` / `viewTurns` 产出的那个对象）。
+*
+* ⚠️ 界面渲染与 `viewRows` 都读这一层；
+*   「q / a」是给模板用的短名，「question / answer」是内部字段名。
+*
+* @typedef {Object} TurnView
+* @property {string} id
+* @property {string} q 问题
+* @property {string} a 回答
+* @property {string} kind
+* @property {string} focus
+* @property {string} citation
+* @property {boolean} pending
+* @property {boolean} failed
+* @property {string} short 答案摘要（中宫用）
+* @property {string} sourceLabel 来源标签：原文 / 推演
+* @property {string} metaLine 界面上的标注行
+*/
+
+/**
 * 盘面页单击时替用户生成的第一问。
 *
 * ⚠️ 为什么是「替用户问」而不是「让用户先说话」：
@@ -141,11 +178,17 @@ export function palaceQuestion(palaceName) {
 /**
 * 新建一轮对话。
 *
-* @param {Object} options
-* @param {string} options.question
+* ⚠️ `question` 在**运行时是可以缺省的** —— `createTurn()` 不传参也跑得通
+* （`normalizeQuestion(undefined)` 会归成空串），函数签名上的默认值 `= {}`
+* 就是给这条路径兜底的。
+* ⇒ 类型上它是**可选**的：之前写成必填，与签名自相矛盾，tsc 报 TS2741。
+* 这里只改**类型描述**，运行行为一个字没动。
+*
+* @param {Object} [options]
+* @param {string} [options.question]
 * @param {string} [options.kind] TURN_KIND.READING | TURN_KIND.ASK
 * @param {string} [options.focus] 焦点说明（宫位 · 时间层）
-* @returns {Object} 一轮对话
+* @returns {Turn} 一轮对话
 */
 export function createTurn({ question, kind = TURN_KIND.READING, focus = '' } = {}) {
   return {
@@ -168,10 +211,10 @@ export function createTurn({ question, kind = TURN_KIND.READING, focus = '' } = 
 * 为什么要丢旧的：480×352 的屏放不下更多轮；
 * 而且会话流的价值在「最近这一问一答」，更早的轮次已经在后端上下文里（`_askTurns`）。
 *
-* @param {Array<Object>} turns
-* @param {Object} turn
+* @param {Array<Turn>} turns
+* @param {Turn} turn
 * @param {number} [max]
-* @returns {Array<Object>} 新的数组
+* @returns {Array<Turn>} 新的数组
 */
 export function appendTurn(turns, turn, max = MAX_TURNS) {
   const next = (Array.isArray(turns) ? turns : []).concat([turn]);
@@ -208,7 +251,7 @@ export function lastTurn(turns) {
 * 一轮对话 → 视图模型（单轮）。
 *
 * @param {Object} t
-* @returns {Object}
+* @returns {TurnView}
 */
 function viewTurn(t) {
   const sourceLabel = t.kind === TURN_KIND.ASK ? '推演' : '原文';
@@ -258,7 +301,7 @@ function viewTurn(t) {
 * 这些判断放在渲染函数里就没法单测。
 *
 * @param {Array<Object>} turns
-* @returns {Array<Object>} 视图模型数组
+* @returns {Array<TurnView>} 视图模型数组
 */
 export function viewTurns(turns) {
   if (!Array.isArray(turns)) return [];
@@ -393,7 +436,7 @@ export function digestOf(turns) {
 /**
 * 建议语轮转（双击换一条）。
 *
-* @param {Array<string>} list
+* @param {ReadonlyArray<string>} list
 * @param {number} index
 * @param {number} delta
 * @returns {number} 新的下标

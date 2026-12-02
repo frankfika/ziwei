@@ -251,6 +251,7 @@ export const suite: SuiteFn = async (t) => {
     const failed = { ...pending, pending: false, failed: true, answer: '这一问暂时没有回答。' };
     const rows2 = chatStore.viewRows([failed]);
     const body2 = rows2.find((r) => r.id.endsWith('-body'));
+    assert.ok(body2, '失败态也要有一行正文位');
     assert.equal(body2.text, '这一问暂时没有回答。');
     assert.ok(body2.cls.includes('failed'));
   });

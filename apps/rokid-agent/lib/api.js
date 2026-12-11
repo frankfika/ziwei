@@ -7,11 +7,12 @@
  *
  * 网络上的坑（社区实战 + 官方文档）：
  *  · Rokid 眼镜上的 HTTPS 请求**实际走蓝牙到手机 App**，弱网表现和手机直连不同；
- *  · 浏览器 `fetch` 在真机上会被跨域卡住 → **优先 wx.request**，fetch 只作兜底；
+ *  · 浏览器 `fetch` 在真机上会被跨域卡住 → **优先 wx.request**，fetch 只在 wx 不可用时兜底；
  *  · 眼镜上不能白屏：所有失败都必须静默降级，不抛给用户看技术错误。
  */
 
 import { toPlainText } from './plain-text.js';
+import { loadWx } from './wx-host.js';
 
 /** 后端地址。提审前用真实域名，模拟器联调可临时改这里。 */
 export const API_BASE = 'https://ziwei.secondplanet.cc';
@@ -90,7 +91,46 @@ async function fetchWithTimeout(url, options = {}) {
 }
 
 /**
- * 统一请求入口：wx.request 优先，失败再退 fetch。
+ * wx.request 的响应体 → JSON。
+ *
+ * ⚠️ 官方文档：`wx.request` 的 `responseType` **默认是 'arraybuffer'**，
+ * 不显式指定的话 `res.data` 是 ArrayBuffer —— 旧代码直接拿它当对象用，
+ * `res.dimensions` 永远是 undefined ⇒ 解读永远「暂时取不到」。
+ * 现在显式要 text + json，并且对三种形态都兜底解析。
+ *
+ * @param {any} data
+ * @returns {any}
+ */
+export function parseWxBody(data) {
+  if (data == null) return data;
+  if (typeof data === 'string') {
+    try {
+      return JSON.parse(data);
+    } catch (err) {
+      return data;
+    }
+  }
+  const isBuffer =
+    (typeof ArrayBuffer !== 'undefined' && data instanceof ArrayBuffer) ||
+    (typeof ArrayBuffer !== 'undefined' && ArrayBuffer.isView && ArrayBuffer.isView(data));
+  if (isBuffer && typeof TextDecoder !== 'undefined') {
+    try {
+      return JSON.parse(new TextDecoder('utf-8').decode(data));
+    } catch (err) {
+      return null;
+    }
+  }
+  return data;
+}
+
+/** wx.request 在这么短的时间内就 fail，说明是「能力不可用」而不是网络慢 —— 值得换 fetch 再试 */
+const WX_FAST_FAIL_MS = 1500;
+
+/**
+ * 统一请求入口：wx.request 优先；**只有 wx 不可用（或瞬间失败）时**才退 fetch。
+ *
+ * ⚠️ 旧实现把 HTTP 4xx/5xx 和超时也吞进 catch 再用 fetch 重发一遍 ——
+ * 失败的请求被发两次，追问最坏要等 120s × 2（再叠上 requestAsk 的重试就是 × 4）。
  *
  * @param {string} path
  * @param {Object} payload
@@ -99,23 +139,42 @@ async function fetchWithTimeout(url, options = {}) {
  */
 export async function postJson(path, payload, timeout = 10000) {
   const url = `${API_BASE}${path}`;
+  const mod = await loadWx();
 
-  // 优先走 wx.request（真机不跨域）
-  try {
-    const wx = await import('wx');
-    const mod = wx.default || wx;
-    if (mod && typeof mod.request === 'function') {
-      const res = await new Promise((resolve, reject) => {
+  if (mod && typeof mod.request === 'function') {
+    const startedAt = Date.now();
+    /** @type {{ ok: boolean, res?: any, fast?: boolean, message?: string }} */
+    const outcome = await new Promise((resolve) => {
+      // 蓝牙桥可能不投递 success / fail，仍需让调用方在本次截止时间收尾。
+      const timer = setTimeout(() => resolve({ ok: false, fast: false, message: 'wx.request timeout' }), timeout);
+      const finish = (result) => {
+        clearTimeout(timer);
+        resolve(result);
+      };
+      try {
         mod.request({
           url,
           method: 'POST',
           header: { 'content-type': 'application/json' },
           data: payload,
           timeout,
-          success: (r) => resolve(r),
-          fail: (e) => reject(new Error((e && e.errMsg) || 'wx.request failed')),
+          responseType: 'text',
+          dataType: 'json',
+          success: (r) => finish({ ok: true, res: r }),
+          fail: (e) =>
+            finish({
+              ok: false,
+              fast: Date.now() - startedAt < WX_FAST_FAIL_MS,
+              message: (e && e.errMsg) || 'wx.request failed'
+            })
         });
-      });
+      } catch (err) {
+        finish({ ok: false, fast: true, message: err && err.message ? err.message : String(err) });
+      }
+    });
+
+    if (outcome.ok) {
+      const res = outcome.res;
       const status = res && res.statusCode;
       if (status && status >= 400) {
         /** @type {ApiError} */
@@ -123,10 +182,15 @@ export async function postJson(path, payload, timeout = 10000) {
         err.isServerError = status >= 500;
         throw err;
       }
-      return res.data;
+      return parseWxBody(res && res.data);
     }
-  } catch (err) {
-    // 落到 fetch 兜底
+    if (!outcome.fast || /timeout|超时/i.test(outcome.message || '')) {
+      /** @type {ApiError} */
+      const err = new Error(outcome.message || 'wx.request failed');
+      err.isTimeout = /timeout|超时/i.test(err.message);
+      throw err;
+    }
+    /* 瞬间失败 ⇒ 落到 fetch */
   }
 
   return fetchWithTimeout(url, {
@@ -144,7 +208,12 @@ export async function postJson(path, payload, timeout = 10000) {
  * @returns {Promise<Object>} ChartJSON
  */
 export function requestChart(birth) {
-  return postJson('/api/agent/chart', birth, TIMEOUTS.chart);
+  return postJson('/api/agent/chart', birthParams(birth), TIMEOUTS.chart);
+}
+
+/** 存档可包含姓名、记录 ID 等本地字段，服务端只需要五个排盘参数。 */
+function birthParams({ year, month, day, hour, gender }) {
+  return { year, month, day, hour, gender };
 }
 
 /**
@@ -161,7 +230,7 @@ export function requestChart(birth) {
  *   （例如「引文已降级（《天纪》原话以「引文略」代替）」）。
  */
 export async function requestReading(birth) {
-  const res = await postJson('/api/agent/reading', birth, TIMEOUTS.reading);
+  const res = await postJson('/api/agent/reading', birthParams(birth), TIMEOUTS.reading);
   if (res && Array.isArray(res.dimensions)) {
     res.dimensions = res.dimensions.map((d) => ({
       ...d,
@@ -196,12 +265,12 @@ export async function requestReading(birth) {
  * @returns {Promise<{ answer: string, cited: string[], verification: string, model: string, citationMode?: string, citationModeLabel?: string }>}
  */
 export async function requestAsk(birth, question, turns = [], focus = {}) {
-  const payload = { ...birth, question, turns, focus };
+  const payload = { ...birthParams(birth), question, turns, focus };
   let res;
   try {
     res = await postJson('/api/agent/ask', payload, TIMEOUTS.ask);
   } catch (err) {
-    if (err && err.isTimeout) throw err;
+    if (err && (err.isTimeout || err.isServerError === false)) throw err;
     console.info(
       '[ziwei-agent] 追问失败，重试一次：',
       err && err.message ? err.message : String(err)

@@ -1,160 +1,83 @@
 /**
  * 语音播报 —— 解读朗读与交互反馈的出声通道。
  *
- * AIUI 有两条等价路径，运行时哪条都可能有：
- *  · wx 风格：`wx.speech.playTTS(text)`
- *  · Web 风格：`speechSynthesis.speak(new SpeechSynthesisUtterance(text), 'enqueue')`
+ * 依据官方 AIUI 文档（apis/ai.md）：
+ *  · `speechSynthesis.speak(utterance, mode)`，mode 只有 `'enqueue'`（默认）与 `'immediate'`；
+ *  · **没有** `cancel()` / 播报完成事件 —— 已经开始的播报停不下来，只能被 `'immediate'` 顶掉；
+ *  · `wx.speech.playTTS(text)` 是兼容兜底。
  *
- * 眼镜上「声音」比「屏幕」更重要：盘面是单色绿小屏，用户读不完一屏字，
- * 但听得完一句话。所以**每一步操作都要有声音反馈**，用户不看屏也知道自己在哪。
+ * 旧实现用了不存在的 mode `'replace'`，并且先走 wx 再走 Web，
+ * 还靠「字数 × 180ms」估算时长自己排队 —— 估不准就叠声或丢句。
+ * 现在交给宿主自己的队列：replace（默认）= `'immediate'` 打断当前；`replace: false` = `'enqueue'` 接在后面。
  *
- * 并发模型：**代际（gen）+ 队列**。
- *  · `replace: true`（默认）= 作废当前播报、清空队列，立即播新内容；
- *  · `replace: false` = 排进队列，等当前播报（按估算时长）结束后接着播。
- * 典型用法：宫位摘要用 replace 立即出声，长篇解读正文用 enqueue 接在摘要后面，
- * 不然摘要还没念完就被正文顶掉（白念）。
+ * ⚠️ 因为停不下来，长正文**只念开头一段**（见 `MAX_SPOKEN_CHARS`），完整内容在屏幕上。
  */
 
-/** 代际令牌：每次 replace / stopSpeaking 自增，使挂起的定时器与队列失效 */
-let gen = 0;
-/** 当前是否有播报在进行（含队列等待中的下一段开始前） */
-let speaking = false;
-/** 等待队列（enqueue 模式） */
-const queue = [];
-/** 估算时长的完成定时器 */
-let doneTimer = null;
+import { wxNow } from './wx-host.js';
+
+/** 一次最多念多少字（停不下来的播报不能太长） */
+export const MAX_SPOKEN_CHARS = 240;
 
 /**
- * 播报时长估算（AIUI 没有可靠的完成回调）。
- *
- * @param {string} content
- * @returns {number} 毫秒
- */
-function estimateMs(content) {
-  return Math.min(15000, 1200 + content.length * 180);
-}
-
-/**
- * 真正出声。永不抛错 —— 播报失败不能影响主流程。
- *
- * @param {string} content
- * @param {number} token 本次播报的代际
- * @returns {Promise<boolean>} 是否真的播出来了
- */
-async function playNow(content, token) {
-  let played = false;
-
-  try {
-    const wx = await import('wx');
-    const mod = wx.default || wx;
-    if (mod && mod.speech && typeof mod.speech.playTTS === 'function') {
-      mod.speech.playTTS(content);
-      played = true;
-    }
-  } catch (err) {
-    // 落到 Web 风格
-  }
-
-  if (!played) {
-    try {
-      if (typeof speechSynthesis !== 'undefined' && typeof SpeechSynthesisUtterance !== 'undefined') {
-        const utterance = new SpeechSynthesisUtterance(content);
-        // DOM 的类型签名只允许 speak(utterance)，
-        // 但 AIUI 运行时支持第二个 mode 参数（'replace' | 'enqueue'）。
-        const synth = /** @type {any} */ (speechSynthesis);
-        synth.speak(utterance, 'replace');
-        played = true;
-      }
-    } catch (err) {
-      // 静默失败
-    }
-  }
-
-  if (played && token === gen) {
-    speaking = true;
-    if (doneTimer) clearTimeout(doneTimer);
-    doneTimer = setTimeout(() => {
-      doneTimer = null;
-      if (token !== gen) return; // 已被 replace / stop 作废
-      speaking = false;
-      drain(token);
-    }, estimateMs(content));
-  }
-
-  return played;
-}
-
-/**
- * 当前段播完后，接着播队列里的下一段。
- *
- * @param {number} token
- */
-function drain(token) {
-  if (token !== gen) return;
-  const next = queue.shift();
-  if (next) playNow(next, token);
-}
-
-/**
- * 播报一段文本。**永不抛错** —— 播报失败不能影响主流程。
+ * 截到一个句子边界，最多 `max` 字。
  *
  * @param {string} text
- * @param {Object} [options]
- * @param {boolean} [options.replace] true（默认）= 打断当前播报；false = 排队
- * @returns {Promise<boolean>} 是否真的播出来了（排队视为会播，返回 true）
+ * @param {number} [max]
+ * @returns {string}
  */
-export async function speak(text, options = {}) {
-  const content = typeof text === 'string' ? text.trim() : '';
-  if (!content) return false;
-
-  const replace = options.replace !== false;
-
-  if (replace) {
-    gen += 1;
-    queue.length = 0;
-    speaking = false;
-    if (doneTimer) {
-      clearTimeout(doneTimer);
-      doneTimer = null;
-    }
-    return playNow(content, gen);
-  }
-
-  // 排队：当前没有在播就直接播；否则进队列等接棒
-  if (!speaking) {
-    return playNow(content, gen);
-  }
-  queue.push(content);
-  return true;
+export function clipForSpeech(text, max = MAX_SPOKEN_CHARS) {
+  const content = typeof text === 'string' ? text.replace(/\s+/g, ' ').trim() : '';
+  if (content.length <= max) return content;
+  const head = content.slice(0, max);
+  const cut = Math.max(head.lastIndexOf('。'), head.lastIndexOf('！'), head.lastIndexOf('？'), head.lastIndexOf('；'));
+  return (cut >= max * 0.4 ? head.slice(0, cut + 1) : head) + '……完整内容请看屏幕。';
 }
 
 /**
- * 停止播报：清队列、作废品代际，正在播的也一并取消。
+ * 播报一段文字。永不抛错 —— 播报失败不能影响主流程。
  *
- * @returns {void}
+ * @param {string} text
+ * @param {{ replace?: boolean }} [options] replace=false 时排在当前播报之后
+ * @returns {boolean} 是否交给了宿主
  */
-export function stopSpeaking() {
-  gen += 1;
-  queue.length = 0;
-  speaking = false;
-  if (doneTimer) {
-    clearTimeout(doneTimer);
-    doneTimer = null;
-  }
+export function speak(text, options = {}) {
+  const content = clipForSpeech(text);
+  if (!content) return false;
+  const mode = options.replace === false ? 'enqueue' : 'immediate';
+
   try {
-    if (typeof speechSynthesis !== 'undefined' && typeof speechSynthesis.cancel === 'function') {
-      speechSynthesis.cancel();
+    if (typeof speechSynthesis !== 'undefined' && typeof SpeechSynthesisUtterance !== 'undefined') {
+      const synth = /** @type {any} */ (speechSynthesis);
+      synth.speak(new SpeechSynthesisUtterance(content), mode);
+      return true;
     }
   } catch (err) {
-    // ignore
+    /* 落到 wx */
   }
+
+  try {
+    const wx = wxNow();
+    if (wx && wx.speech && typeof wx.speech.playTTS === 'function') {
+      wx.speech.playTTS(content);
+      return true;
+    }
+  } catch (err) {
+    /* 静默失败 */
+  }
+  return false;
 }
 
 /**
- * 当前是否正在播报。
+ * 尽力停止播报。
  *
- * @returns {boolean}
+ * 官方 API 没有 cancel；运行时若提供了就调用，否则什么也不做
+ * （下一次 `speak()` 的 `'immediate'` 会顶掉当前播报）。
  */
-export function isSpeaking() {
-  return speaking || queue.length > 0;
+export function stopSpeaking() {
+  try {
+    const synth = /** @type {any} */ (typeof speechSynthesis !== 'undefined' ? speechSynthesis : null);
+    if (synth && typeof synth.cancel === 'function') synth.cancel();
+  } catch (err) {
+    /* ignore */
+  }
 }

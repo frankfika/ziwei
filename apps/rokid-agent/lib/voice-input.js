@@ -1,9 +1,9 @@
 /**
  * 语音输入 —— 眼镜上唯一自然的主输入通道。
  *
- * AIUI 有两条等价路径：
- *  · wx 风格：`wx.speech.startRecognition({...})`
- *  · Web 风格：`new SpeechRecognition()` / `webkitSpeechRecognition`
+ * 路径：
+ *  · **官方 API**：`new SpeechRecognition()`（AIUI 文档 apis/ai.md）—— 优先；
+ *  · 兼容兜底：`wx.speech.startRecognition`（只在没有前者时尝试）。
  *
  * 两条都不可用时返回空串，调用方必须走兜底（建议语列表），
  * **不能因为没有语音能力就白屏** —— 社区实战的铁律：
@@ -36,6 +36,8 @@ export const LISTEN_TIMEOUT = 12000;
  * 而且 ask 的响应本身要等 20–60s，用户多等 1 秒感知明显。
  */
 export const SILENCE_WINDOW = 4000;
+
+import { loadWx, wxNow } from './wx-host.js';
 
 /** 当前进行中的识别的取消器（没有则为 null） */
 let activeCancel = null;
@@ -112,8 +114,34 @@ export function cancelListen() {
   }
 }
 
+/** Web 风格识别器构造器（官方文档化的 `SpeechRecognition`）；没有则为 null */
+function webRecognizer() {
+  if (typeof SpeechRecognition !== 'undefined') return SpeechRecognition;
+  if (typeof webkitSpeechRecognition !== 'undefined') return webkitSpeechRecognition;
+  return null;
+}
+
+/**
+ * 这个宿主能不能做语音识别。
+ * 不能的时候（例如模拟器），页面把「单击开口问」换成「单击问建议语」。
+ *
+ * @returns {boolean}
+ */
+export function canListen() {
+  if (webRecognizer()) return true;
+  const wx = wxNow();
+  return Boolean(wx && wx.speech && typeof wx.speech.startRecognition === 'function');
+}
+
 /**
  * 听一段话（连续识别）。
+ *
+ * ⚠️ 2026-12 顺序改了：**官方文档化的 `SpeechRecognition` 优先**。
+ * 官方文档里 `wx.speech.startRecognition()` **不接收参数、只返回一个字符串**，
+ * 没有 onresult / success 回调 —— 旧代码把回调塞进参数里，在真机上永远等不到结果，
+ * 12 秒后以空串收尾，表现就是「开口说了没反应」。
+ * 另外 `start()` 要求处在可交互的调用点，所以 Web 路径在任何 await 之前**同步**启动。
+ * wx 路径只在没有 `SpeechRecognition` 时作为兼容兜底保留。
  *
  * @param {Object} [options]
  * @param {number} [options.timeout] 绝对超时（毫秒）
@@ -128,10 +156,141 @@ export async function listenSession(options = {}) {
   const continuous = options.continuous !== false;
   const onPartial = typeof options.onPartial === 'function' ? options.onPartial : null;
 
-  // 1) wx 风格
+  // 1) Web 风格（官方 API）—— 同步启动
+  const Ctor = webRecognizer();
+  if (Ctor) {
+    try {
+      return await new Promise((resolve) => {
+        let settled = false;
+        let finalText = '';
+        let interimText = '';
+        /**
+         * 最后一次**非空**的识别文本。
+         *
+         * ⚠️ 为什么必须单独记一份（2026-11-13 在 AIUI Studio 实测踩到）：
+         * 宿主的 `onresult` 每次都带**完整结果集**，但它**不保证每次都非空** ——
+         * 实测顺序是「先给一次文本，紧接着又给一次空结果，然后才 `onend`」。
+         * 而 `onend` 收尾时读的是**当时**的 `finalText + interimText`，
+         * 那一刻已经被空结果清空了 ⇒ 明明听清了「1989年12月5日 子时 男」，
+         * 交给页面的却是**空串** ⇒ 生辰解析失败、盘面不重排。
+         *
+         * 记一份「听过的最后一句话」，收尾时用它兜底，
+         * 空结果就再也丢不掉已经听到的内容。
+         */
+        let lastText = '';
+        let silenceTimer = null;
+
+        const clearTimers = () => {
+          if (silenceTimer) {
+            clearTimeout(silenceTimer);
+            silenceTimer = null;
+          }
+        };
+
+        const current = () => (finalText + interimText).trim();
+
+        /** 收尾用的文本：优先用「听过的最后一句」，没有才用当前结果 */
+        const settledText = () => lastText || current();
+
+        const finish = (text) => {
+          if (settled) return;
+          settled = true;
+          clearTimers();
+          clearTimeout(timer);
+          activeCancel = null;
+          try {
+            rec.stop();
+          } catch (err) {
+            /* ignore */
+          }
+          resolve(typeof text === 'string' ? text.trim() : '');
+        };
+
+        const rec = new Ctor();
+        const timer = setTimeout(() => finish(settledText()), timeout);
+
+        activeCancel = () => {
+          clearTimers();
+          try {
+            rec.abort();
+          } catch (err) {
+            /* ignore */
+          }
+          finish(settledText());
+        };
+
+        rec.lang = 'zh-CN';
+        rec.maxAlternatives = 1;
+        /**
+         * 连续 + 中间结果 —— 这是「说一句就结束」那个 bug 的正解。
+         *
+         * `continuous` 决定识别器说完一段后是否继续听；
+         * `interimResults` 决定中间结果是否上报（页面据此显示「正在听……」）。
+         */
+        rec.continuous = continuous;
+        rec.interimResults = continuous;
+
+        rec.onresult = (event) => {
+          /**
+           * **会话已收尾就不要再报**（2026-11-13 实测踩到的坑）。
+           *
+           * 宿主可能把结果**晚于** `onend` 送到。
+           * 那时页面已经把「没听清」显示出来了，
+           * 如果这里还把文本报上去，状态行会从「没听清」跳回「在听：xxx」——
+           * 用户看到的是「我明明说了话，页面却一直显示在听」。
+           * ⇒ 收尾之后到达的一切结果一律丢弃。
+           */
+          if (settled) return;
+          /**
+           * 每一次都**从头重算**，不增量追加 ——
+           * 因为同一个 result 会从「非最终」变成「最终」，
+           * 增量追加会把它算两遍。
+           */
+          finalText = '';
+          interimText = '';
+          const results = (event && event.results) || [];
+          for (let i = 0; i < results.length; i += 1) {
+            const r = results[i];
+            const alt = r && r[0];
+            if (!alt || typeof alt.transcript !== 'string') continue;
+            if (r.isFinal) finalText += alt.transcript;
+            else interimText += alt.transcript;
+          }
+          const text = current();
+          /** 空结果不清空「听过的最后一句」 */
+          if (text) lastText = text;
+          if (onPartial) onPartial(text);
+          clearTimers();
+          if (continuous) {
+            silenceTimer = setTimeout(() => finish(settledText()), silenceMs);
+          } else {
+            finish(settledText());
+          }
+        };
+
+        rec.onerror = () => {
+          finish(settledText());
+        };
+
+        rec.onend = () => {
+          /** 识别器自己收尾了 —— 有内容就交，没内容就当没听到 */
+          finish(settledText());
+        };
+
+        try {
+          rec.start();
+        } catch (err) {
+          finish('');
+        }
+      });
+    } catch (err) {
+      return '';
+    }
+  }
+
+  // 2) wx 风格（兼容兜底）
   try {
-    const wx = await import('wx');
-    const mod = wx.default || wx;
+    const mod = await loadWx();
     if (mod && mod.speech && typeof mod.speech.startRecognition === 'function') {
       return await new Promise((resolve) => {
         let settled = false;
@@ -291,145 +450,9 @@ export async function listenSession(options = {}) {
       });
     }
   } catch (err) {
-    // 落到 Web 风格
+    /* ignore */
   }
-
-  // 2) Web 风格
-  try {
-    const Ctor =
-      typeof SpeechRecognition !== 'undefined'
-        ? SpeechRecognition
-        : typeof webkitSpeechRecognition !== 'undefined'
-          ? webkitSpeechRecognition
-          : null;
-    if (!Ctor) return '';
-
-    return await new Promise((resolve) => {
-      let settled = false;
-      let finalText = '';
-      let interimText = '';
-      /**
-       * 最后一次**非空**的识别文本。
-       *
-       * ⚠️ 为什么必须单独记一份（2026-11-13 在 AIUI Studio 实测踩到）：
-       * 宿主的 `onresult` 每次都带**完整结果集**，但它**不保证每次都非空** ——
-       * 实测顺序是「先给一次文本，紧接着又给一次空结果，然后才 `onend`」。
-       * 而 `onend` 收尾时读的是**当时**的 `finalText + interimText`，
-       * 那一刻已经被空结果清空了 ⇒ 明明听清了「1989年12月5日 子时 男」，
-       * 交给页面的却是**空串** ⇒ 生辰解析失败、盘面不重排。
-       *
-       * 记一份「听过的最后一句话」，收尾时用它兜底，
-       * 空结果就再也丢不掉已经听到的内容。
-       */
-      let lastText = '';
-      let silenceTimer = null;
-
-      const clearTimers = () => {
-        if (silenceTimer) {
-          clearTimeout(silenceTimer);
-          silenceTimer = null;
-        }
-      };
-
-      const current = () => (finalText + interimText).trim();
-
-      /** 收尾用的文本：优先用「听过的最后一句」，没有才用当前结果 */
-      const settledText = () => lastText || current();
-
-      const finish = (text) => {
-        if (settled) return;
-        settled = true;
-        clearTimers();
-        clearTimeout(timer);
-        activeCancel = null;
-        try {
-          rec.stop();
-        } catch (err) {
-          /* ignore */
-        }
-        resolve(typeof text === 'string' ? text.trim() : '');
-      };
-
-      const rec = new Ctor();
-      const timer = setTimeout(() => finish(settledText()), timeout);
-
-      activeCancel = () => {
-        clearTimers();
-        try {
-          rec.abort();
-        } catch (err) {
-          /* ignore */
-        }
-        finish(settledText());
-      };
-
-      rec.lang = 'zh-CN';
-      rec.maxAlternatives = 1;
-      /**
-       * 连续 + 中间结果 —— 这是「说一句就结束」那个 bug 的正解。
-       *
-       * `continuous` 决定识别器说完一段后是否继续听；
-       * `interimResults` 决定中间结果是否上报（页面据此显示「正在听……」）。
-       */
-      rec.continuous = continuous;
-      rec.interimResults = continuous;
-
-      rec.onresult = (event) => {
-        /**
-         * **会话已收尾就不要再报**（2026-11-13 实测踩到的坑）。
-         *
-         * 宿主可能把结果**晚于** `onend` 送到。
-         * 那时页面已经把「没听清」显示出来了，
-         * 如果这里还把文本报上去，状态行会从「没听清」跳回「在听：xxx」——
-         * 用户看到的是「我明明说了话，页面却一直显示在听」。
-         * ⇒ 收尾之后到达的一切结果一律丢弃。
-         */
-        if (settled) return;
-        /**
-         * 每一次都**从头重算**，不增量追加 ——
-         * 因为同一个 result 会从「非最终」变成「最终」，
-         * 增量追加会把它算两遍。
-         */
-        finalText = '';
-        interimText = '';
-        const results = (event && event.results) || [];
-        for (let i = 0; i < results.length; i += 1) {
-          const r = results[i];
-          const alt = r && r[0];
-          if (!alt || typeof alt.transcript !== 'string') continue;
-          if (r.isFinal) finalText += alt.transcript;
-          else interimText += alt.transcript;
-        }
-        const text = current();
-        /** 空结果不清空「听过的最后一句」 */
-        if (text) lastText = text;
-        if (onPartial) onPartial(text);
-        clearTimers();
-        if (continuous) {
-          silenceTimer = setTimeout(() => finish(settledText()), silenceMs);
-        } else {
-          finish(settledText());
-        }
-      };
-
-      rec.onerror = () => {
-        finish(settledText());
-      };
-
-      rec.onend = () => {
-        /** 识别器自己收尾了 —— 有内容就交，没内容就当没听到 */
-        finish(settledText());
-      };
-
-      try {
-        rec.start();
-      } catch (err) {
-        finish('');
-      }
-    });
-  } catch (err) {
-    return '';
-  }
+  return '';
 }
 
 /**

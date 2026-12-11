@@ -27,6 +27,8 @@
  *   紫微斗数里时辰决定命宫落点，错一格整张盘都变，所以**估算必须明示，不能静默**。
  */
 
+import { isValidBirthDate } from './birth-source.js';
+
 /** 辰/时 → 时辰序号 0–11 */
 export const HOUR_BY_NAME = {
   子: 0, 丑: 1, 寅: 2, 卯: 3, 辰: 4, 巳: 5,
@@ -347,10 +349,7 @@ export function parseBirthFromSpeech(text) {
     }
   }
 
-  if (!year || !month || !day) return null;
-  if (year < 1900 || year > 2100) return null;
-  if (month < 1 || month > 12) return null;
-  if (day < 1 || day > 31) return null;
+  if (!isValidBirthDate(year, month, day)) return null;
 
   // ── 时辰 ───────────────────────────────────────────────
   /** 时辰序号 0–11 */
@@ -423,6 +422,7 @@ export function parseBirthFromSpeech(text) {
   if (clockHour === 23) {
     const next = new Date(Date.UTC(year, month - 1, day + 1));
     y = next.getUTCFullYear();
+    if (y > 2100) return null;
     m = next.getUTCMonth() + 1;
     d = next.getUTCDate();
   }

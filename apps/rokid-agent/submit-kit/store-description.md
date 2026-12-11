@@ -21,9 +21,9 @@
 1. 戴上眼镜，说出你的生辰，例如「1990年1月1日 早上 男」——说日期、大概时段、性别就行，不需要懂「子时、丑时」这些说法；真不知道时辰也可以直接说「不知道时辰」，软件会按午时排盘并在盘面上标出来。
 2. 盘面出现。中宫标出本次是端侧计算还是服务端计算，命宫自动选中。
 3. 抬头、低头、转头，准星跟着视线在盘面格子里连续移动，落到哪一格就选中哪一格；不想动头的时候，在镜腿上前后滑动，也能沿盘面外圈巡宫，十二宫都选得到。
-4. 连点两下镜腿切换时间层：本命 → 大限 → 流年 → 流月，循环往复。中宫标题随层变化（如「流年 丙午 2026」），并标出这一层的命宫落位与四化；切层时眼镜会把这一层的标题念出来。
+4. 滑到中宫后轻点镜腿切换时间层：本命 → 大限 → 流年 → 流月，循环往复。中宫标题随层变化（如「流年 丙午 2026」），并标出这一层的命宫落位与四化；切层时眼镜会把这一层的标题念出来。
 5. 轻点一下镜腿，就是「问这一宫」：画面切到对话页，先念出这一宫的宫名与主星，再把这一宫的解读原文上屏、读出来。
-6. 在对话页里继续操作。轻点一下镜腿开口说话，可以就这张盘追问——问「今年怎么样」自动带上流年那层的事实，问「大限呢」带上大限那层。连点两下镜腿则用内置建议语发问（「今年事业怎么样」「我适合做什么」「今年要注意什么」「和家人相处要注意什么」四条轮换），不必开口也能问。滑动可以滚动正文，把当前这一轮读完整，返回键回盘面。
+6. 在对话页轻点镜腿开口追问，滑动阅读正文，双击回到盘面。没有语音识别能力时，轻点可发送建议语。
 7. 要换成自己的生辰，同样不靠手势：在对话页开口说一次生辰就会重排一张盘——说的是生辰就换盘，说的是问题就追问。
 
 【核心技术特点】
@@ -31,10 +31,9 @@
 · 四层运限同样在端侧算，与排盘共用同一份引擎。运限层给的是结构定位：这一层的命宫落在哪一宫、哪几个宫被四化引动。单色绿屏没有颜色可区分，四化因此带「限」「流」前缀，本命四化在运限层不显示。
 · 解读不凭空生成：674,976 张盘面 × 13 个维度的解读文本，按 key 从公开数据集检索返回，模型只负责把原文组织成一段话，不参与排盘。
 · 交互是指向不是点击：头部绝对朝向映射成连续二维准星，落格即选中；加速度计抬头低头、镜腿滑动作为兜底通道，任何时候都有可用的操作路径。选宫只在盘面页生效——看对话时转头不会在背后换宫。
-· 镜腿手势永远兜底：盘面页上前后滑动沿盘面外圈巡宫（十二宫全覆盖，这一圈正好是十二宫序），轻点一下问这一宫，连点两下切时间层，返回键退出应用；对话页上轻点开口问、连点两下用建议语发问、滑动滚动正文、返回键回盘面。端侧引擎没加载、压根没有运限层时，连点两下没有反应，其余手势照常。
-· 每个手势在每屏只有一个含义：盘面页是「滑动选宫、轻点问这宫、连点两下切层」，对话页是「滑动翻会话、轻点开口问、连点两下问建议语」。换生辰不占手势，走语音——眼镜上说话本来就是最自然的输入。
+· 镜腿滑动可选遍十二宫。运限可用时，滑过辰宫可进入中宫，轻点切换时间层。双击从对话页回到盘面，在盘面双击可退出。
 · 许可合规已处理：数据集中引用他人原话的部分不在可商用范围内，服务端在返回前统一降级，界面标注当前文本形态；数据集本身不提供下载或镜像。
-· 隐私：生辰与盘面只存在本机，上传的只有排盘所需的五个生辰参数；不申请摄像头、定位等权限。
+· 命盘库保存在本机。联网检索或回退到服务端排盘时会发送五个生辰参数。追问还会发送本次问题、最近最多三轮问答和当前宫位等信息。
 
 【免责声明】
 本智能体仅供传统文化学习与研究之用。盘面由确定性规则计算得出，可复算复核；解读文本来自公开的紫微斗数开源解读数据集原文检索。不代表任何预测或建议，不构成医疗、法律、投资或人生决策建议。
@@ -50,9 +49,9 @@
 ```
 说出生辰，眼镜里立刻出现一张按传统规则算出的十二宫盘；抬头低头用准星点中哪一宫，轻点一下镜腿，就问那一宫。
 
-紫微星盘是跑在 Rokid AI Glasses 上的 AIUI 智能体。十二宫的宫位、主星、安星、五行局、大限由确定性规则算出，不经过模型，端侧内置约 860 KB 的单文件引擎，断网也能出盘，同一生辰在任何设备上结果一致，可以复算复核。盘面分本命、大限、流年、流月四层，连点两下镜腿循环切换，每层给出这一层的命宫落位与四化引动，同样在端侧算。解读文字来自 674,976 张盘面 × 13 个维度的公开数据集，按宫位检索原文，模型只负责把原文讲成一段话。
+紫微星盘是跑在 Rokid AI Glasses 上的 AIUI 智能体。十二宫的宫位、主星、安星、五行局、大限由确定性规则算出，不经过模型，端侧内置约 860 KB 的单文件引擎，断网也能出盘，同一生辰在任何设备上结果一致，可以复算复核。盘面分本命、大限、流年、流月四层，在中宫轻点镜腿循环切换，每层给出这一层的命宫落位与四化引动，同样在端侧算。解读文字来自 674,976 张盘面 × 13 个维度的公开数据集，按宫位检索原文，模型只负责把原文讲成一段话。
 
-用法：戴上眼镜说出生辰 → 盘面出现并标出计算来源 → 抬头低头用准星选宫（也可在镜腿上滑动沿外圈巡宫） → 连点两下镜腿切时间层 → 轻点一下镜腿问这一宫（自动切到对话页，先念宫名再念解读） → 在对话页开口追问，或连点两下用内置建议语发问；想换生辰，在对话页说一次生辰就重排。
+用法：戴上眼镜说出生辰 → 盘面出现并标出计算来源 → 抬头低头用准星选宫（也可在镜腿上滑动沿外圈巡宫） → 在中宫轻点切时间层 → 轻点一下镜腿问这一宫（自动切到对话页，先念宫名再念解读） → 在对话页开口追问，双击回盘面；想换生辰，在对话页说一次生辰就重排。
 
 本智能体仅供传统文化学习与研究之用。盘面由确定性规则计算得出，可复算复核；解读文本来自公开数据集原文检索。不代表任何预测或建议，不构成医疗、法律、投资或人生决策建议。
 
@@ -73,9 +72,9 @@ HOW TO USE
 1. Put on the glasses and say your birth date and time, for example "January 1 1990, around morning, male". Plain words work - you do not need to know the traditional two-hour period names. If you genuinely do not know your birth hour, say so; the chart is then cast for midday and the centre cell says the hour was estimated.
 2. The chart appears. The centre cell states whether it was computed on the device or on the server, and the Life palace is selected.
 3. Look up, down and across. A crosshair follows your gaze across the chart cells; wherever it settles, that cell is the selected one. If you would rather not move your head, sliding forward or back on the temple walks the outer ring of the chart and reaches all twelve palaces.
-4. Double-tap the temple to switch layer: natal, decade, yearly, monthly, and around again. The centre title changes with the layer (for example "流年 丙午 2026") and states that layer's Life palace placement and transformations; the glasses also read the layer title aloud.
+4. Slide to the centre cell and tap the temple to switch layer: natal, decade, yearly, monthly, and around again. The centre title changes with the layer (for example "流年 丙午 2026") and states that layer's Life palace placement and transformations; the glasses also read the layer title aloud.
 5. Tap the temple once to ask about the selected palace. The screen switches to the conversation view: the glasses read out that palace's name and main stars first, then the interpretation text appears on screen and is read aloud.
-6. Keep going in the conversation view. Tap the temple once to speak and ask a follow-up about the same chart - asking about "this year" brings in the yearly layer's facts, asking about the decade limit brings in the decade layer. Double-tap the temple to send one of four built-in suggested questions instead ("how is my career this year", "what am I suited for", "what should I watch out for this year", "what should I keep in mind with family"), so you never have to speak at all. Slide to scroll back through earlier turns, and the back key returns to the chart.
+6. In the conversation view, tap to ask a follow-up, slide to read and double-tap to return to the chart. When speech recognition is unavailable, tapping sends a suggested question.
 7. To change your own birth details, no gesture is needed either: say your birth date and time in the conversation view and the chart is re-cast. Say a birth date and it re-casts; say a question and it answers.
 
 TECHNICAL NOTES
@@ -83,10 +82,9 @@ TECHNICAL NOTES
 - The four layers are computed on the device too, by that same engine. A layer gives structural placement only: where that layer's Life palace lands and which palaces the four transformations touch. The monochrome HUD cannot show colour, so transformations carry a "限" or "流" prefix, and natal transformations are hidden on the other layers.
 - Nothing is invented. The interpretations come from a public dataset of 674,976 charts across 13 dimensions, retrieved by key. The model only organises retrieved text; it never casts the chart.
 - Aiming, not tapping. Head orientation becomes a continuous two-dimensional crosshair; accelerometer tilt and temple sliding serve as fallbacks. Selection only happens on the chart view - turning your head while reading a conversation never changes the palace behind it.
-- The temple gestures always work. On the chart view, sliding forward or back walks the outer ring of the chart, which covers all twelve palaces and happens to be the traditional palace order; a single tap asks about the selected palace; a double tap switches the time layer; the back key exits. In the conversation view, a single tap starts a spoken question, a double tap sends a suggested question, sliding scrolls back through earlier turns, and the back key returns to the chart. When the on-device engine is not loaded there is no time layer to switch to, so the double tap simply does nothing.
-- One meaning per gesture per view. The chart view is slide to select, tap to ask, double-tap to switch layer; the conversation view is slide to browse, tap to speak, double-tap for a suggested question. Changing your birth details takes no gesture at all - you say it, because speaking is the natural input on glasses.
+- Slide around the outer ring to reach any palace. When time layers are available, slide past the last palace to reach the centre cell and tap to change layers. Double-tapping returns from the conversation to the chart, or exits from the chart.
 - Licence handling. Parts of the dataset quote material that falls outside its commercial-use licence. The server redacts those passages before returning text, and the interface labels the current form of the text. The dataset itself is never redistributed.
-- Privacy. Birth data and the chart stay on the device. Only the five birth parameters needed for retrieval are sent. No camera or location permission is requested.
+- Saved profiles stay on the device. Online retrieval and server-side chart calculation send five birth parameters. Follow-up requests also send the current question, up to three previous exchanges and the selected chart context.
 
 DISCLAIMER
 For cultural interest and study only. The chart is computed from deterministic rules and can be recomputed and verified; the interpretations are retrieved verbatim from a public open dataset. This is not a prediction or advice, and is not medical, legal or investment advice.
@@ -102,9 +100,9 @@ This project uses the "Ziwei Doushu Open Interpretation Dataset v4.0" (674,976 c
 ```
 Say your birth date and time. Your glasses compute a twelve-palace Ziwei Doushu chart from deterministic traditional rules, then you look up and down to aim a crosshair at a palace and tap the temple to ask about that palace.
 
-Ziwei Star Chart is an AIUI agent for Rokid AI Glasses. The twelve palaces, their main stars, the star placements, the five-element frame and the decade limits are computed by fixed rules, not by a language model. A single-file charting engine of about 860 KB ships inside the app, so the chart works offline and the same birth data always yields the same chart on any device. The chart has four layers - natal, decade, yearly and monthly - that you cycle through with a double tap on the temple; each layer gives structural placement, that is where that layer's Life palace lands and which palaces the four transformations touch, and it is computed on the device as well. Interpretation text is retrieved verbatim from a public dataset of 674,976 charts across 13 dimensions; the model only organises the retrieved text.
+Ziwei Star Chart is an AIUI agent for Rokid AI Glasses. The twelve palaces, their main stars, the star placements, the five-element frame and the decade limits are computed by fixed rules, not by a language model. A single-file charting engine of about 860 KB ships inside the app, so the chart works offline and the same birth data always yields the same chart on any device. The chart has four layers - natal, decade, yearly and monthly - that you cycle through by tapping the temple with the centre cell selected; each layer gives structural placement, that is where that layer's Life palace lands and which palaces the four transformations touch, and it is computed on the device as well. Interpretation text is retrieved verbatim from a public dataset of 674,976 charts across 13 dimensions; the model only organises the retrieved text.
 
-Use it like this: say your birth date and time, read the chart, move the crosshair with your head to pick a palace (sliding on the temple walks the outer ring if you prefer that), double-tap the temple to switch layer, tap the temple once to ask about that palace - the conversation view opens and the interpretation is read aloud. In the conversation view, tap to speak a follow-up question or double-tap for a built-in suggestion; to change your birth details, just say the new birth date and time.
+Use it like this: say your birth date and time, read the chart, move the crosshair with your head to pick a palace (sliding on the temple walks the outer ring if you prefer that), slide to the centre and tap to switch layer, tap the temple once to ask about that palace - the conversation view opens and the interpretation is read aloud. In the conversation view, tap to speak a follow-up question or double-tap to return to the chart; to change your birth details, just say the new birth date and time.
 
 For cultural interest and study only. The chart is computed from deterministic rules and can be recomputed and verified; the interpretations are retrieved verbatim from a public open dataset. This is not a prediction or advice, and is not medical, legal or investment advice.
 
@@ -160,9 +158,9 @@ Dataset license: CC BY 4.0; engine code: MIT.
 
 ### 5.4 一句话定位（报名表 / 短介绍栏用）
 
-> 说一句生辰，眼镜里立刻出现一张按传统规则算出的十二宫盘；抬头低头用准星点哪个宫，轻点一下镜腿就问哪个宫，连点两下还能在本命、大限、流年、流月四层之间切换。
+> 说一句生辰，眼镜里立刻出现一张按传统规则算出的十二宫盘；抬头低头用准星点哪个宫，轻点一下镜腿就问哪个宫，选中中宫后轻点还能在本命、大限、流年、流月四层之间切换。
 
-> Say your birth date and time. Your glasses compute a twelve-palace chart from deterministic traditional rules, then you look up and down to aim a cursor at a palace, tap the temple once to ask about it, and double-tap the temple to cycle through four layers: natal, decade, yearly and monthly.
+> Say your birth date and time. Your glasses compute a twelve-palace chart from deterministic traditional rules, then you look up and down to aim a cursor at a palace, tap the temple once to ask about it, and tap with the centre cell selected to cycle through four layers: natal, decade, yearly and monthly.
 
 ---
 
@@ -174,9 +172,9 @@ Dataset license: CC BY 4.0; engine code: MIT.
 4. **免责声明两处都要写**：眼镜端对话页**常驻**（`pages/index/index.ink` 的固定底条 `.chat-foot` → `.foot-note`，2026-11-15 UI 改版后与「引文已降级」「命盘库 N 张」并成一条小字；2026-11-13 review 后补回 —— v1.0.20 重做显示层时误删过），商店描述末尾再写一遍完整版。
 5. **署名不可删改**：CC BY 4.0 的署名义务是硬要求，来源、作者、许可三项都不能省。
 6. **与 `ATTRIBUTION.md` 的一处措辞差异**：署名里的「674,976 张盘面」与 `ATTRIBUTION.md` 里那个旧称指同一份数据，数字与来源、作者、许可均未改动，只按 `PROPOSAL.md` 9.3 的替换口径把旧称改成了「盘面」（英文版本来就是 `674,976 charts`）。若 Rokid 官方要求署名块与上游原文逐字一致，把这里改回 `ATTRIBUTION.md` 的写法即可，其余内容不受影响。
-7. **「怎么用」这一段已与最终代码对齐（2026-11-13 按 v1.0.20 重写）**：现写的是「说生辰 → 出盘 → 准星选宫（或镜腿滑动巡宫）→ 连点两下切时间层 → 轻点问这一宫 → 对话页开口追问或双击问建议语 → 说话换生辰」。`lib/time-layer.js`（本命 / 大限 / 流年 / 流月 四层）**已接入** `pages/index/index.ink`，镜腿手势由 `lib/temple-input.js` 翻译成页面动作。**手势分工按屏分**（权威代码：`pages/index/index.ink` 的 `_dispatchKey()`）：
-   - **盘面页**：滑动 → 沿盘面外圈巡宫（`lib/chart-layout.js` 的 `RING_ORDER`，十二宫全覆盖）/ 轻点 → 问这一宫（`_askPalace()`；示例盘上则是直接开口）/ 连点两下 → 循环切层（`_cycleLayer()`）/ 返回键 → **退出应用**（`finish()`）；
-   - **对话页**：滑动 → 滚正文（把当前这一轮读完整） / 轻点 → 开口说话（`_startVoiceQuestion()`）/ 连点两下 → 用建议语发问（`_askSuggestion()`）/ 返回键 → 回盘面；
+7. 当前版本的手势由 `lib/temple-input.js` 识别，页面的 `_dispatchKey()` 分发动作。
+   - **盘面页**可转头或滑动选宫，轻点解读当前宫位，在中宫轻点切层，双击退出。示例盘上轻点可录入生辰。
+   - **对话页**可滑动阅读、轻点发问，双击回盘面。
    - **换生辰不占任何手势**，走语音：对话页开口，说的是生辰就重排一张盘，说的是问题就追问。
 
    > ⚠ **键位映射必须与代码一致**：商店 v1.0.11 正是因为「上下键切层」这套旧映射在真机上不成立（真机一次滑动发的是**一对**方向键，上下键只是配对键，从来不是独立手势）而被审核驳回（焦点切换 / arrow 滑动事件 / 无法切换 / 无法正常产生交互）。若代码侧再动按键，先改这里。

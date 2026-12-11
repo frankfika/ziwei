@@ -102,6 +102,7 @@ async function loadPageModule(asrText = '') {
       listenOnce: `const listenOnce = __say;`,
       listenContinuous: `const listenContinuous = __say;`,
       cancelListen: `const cancelListen = () => {};`,
+      canListen: `const canListen = () => true;`,
       withTimeout: `const withTimeout = async (p) => p;`,
       VOICE_HARD_TIMEOUT: `const VOICE_HARD_TIMEOUT = 14000;`
     };
@@ -258,8 +259,14 @@ async function main() {
    * 而且一按就把自己排好的盘抹掉。现在退出归返回键，
    * 换生辰走**语音**（对话页开口，说的是生辰就重排）。
    */
-  page.onKeyUp({ code: 'Backspace', preventDefault() {} });
-  const exitedByBackspace = page._finished === true;
+  /**
+   * 退出 = 盘面页的 Backspace keyup **不被页面接管**（不调 preventDefault），
+   * 由宿主默认行为关闭智能体（官方 AIUI 事件文档）。
+   */
+  let backPrevented = false;
+  page.onKeyDown({ code: 'Backspace', preventDefault() {} });
+  page.onKeyUp({ code: 'Backspace', preventDefault() { backPrevented = true; } });
+  const exitedByBackspace = backPrevented === false;
   if (!exitedByBackspace) {
     problems.push('盘面态按返回键没有退出应用');
   }

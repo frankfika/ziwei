@@ -1,7 +1,7 @@
 <script def>
 {
     "navigationBarTitleText": "紫微星盘",
-    "description": "紫微斗数命盘助手。戴上眼镜说出生辰就能排出十二宫命盘。滑动镜腿选宫，单击解读这一宫，连点两下切换运限层；对话页可以开口提问，说的是生辰就重排盘，说的是问题就追问；盘面始终留在屏幕上方，不会被弹窗顶掉。",
+    "description": "紫微斗数命盘助手。戴上眼镜说出生辰就能排出十二宫命盘。转头或滑动镜腿选宫，单击解读这一宫，滑到中宫单击切换运限层，双击返回；对话页可以开口提问，说的是生辰就重排盘，说的是问题就追问；盘面始终留在屏幕上方，不会被弹窗顶掉。",
     "schema": {
         "data": {
             "type": "object",
@@ -48,17 +48,14 @@ import {
     dimensionOfPalace,
     speakableStars,
     DIMENSION_LABELS,
+    RING_ORDER,
     shortPalaceName
 } from '../../lib/chart-layout.js';
 import {
-    createCursorState,
-    updateCursor,
-    createTiltState,
-    updateTilt
-} from '../../lib/head-cursor.js';
-import {
     ACTION,
     createInputRouter,
+    isDirection,
+    isForward,
     normalizeKey,
     rawKeyLabel
 } from '../../lib/temple-input.js';
@@ -76,8 +73,11 @@ import { latestProfile, upsertProfile, loadProfiles, initStorage } from '../../l
 import { canTypeText } from '../../lib/host-caps.js';
 import { resolveInitialBirth } from '../../lib/birth-source.js';
 import { speak, stopSpeaking } from '../../lib/tts.js';
+import { loadWx } from '../../lib/wx-host.js';
+import { createCursorState, createTiltState, updateCursor, updateTilt } from '../../lib/head-cursor.js';
 import { parseBirthFromSpeech } from '../../lib/birth-parser.js';
 import {
+    canListen,
     listenOnce,
     listenContinuous,
     cancelListen,
@@ -126,14 +126,6 @@ import {
  */
 
 /**
- * 传感器采样频率（Hz）与首帧超时
- */
-const SENSOR = Object.freeze({
-    FREQUENCY: 30,
-    FIRST_FRAME_TIMEOUT_MS: 1500
-});
-
-/**
  * 屏幕形态 —— **不再是「一个页面 + 三个互斥弹窗」**。
  *
  * ⚠️ 这次重做要解决的核心问题（用户视角）：
@@ -171,37 +163,27 @@ const SCREEN = Object.freeze({
  */
 const SCROLL_STEP_PX = 120;
 
-/** 四个方向动作 */
-const DIRECTION_ACTIONS = Object.freeze([
-    ACTION.UP,
-    ACTION.DOWN,
-    ACTION.LEFT,
-    ACTION.RIGHT
-]);
+/** 对话页正文区的可视高度（480×352 减去顶栏与底条，估值） */
+const CHAT_VIEWPORT_PX = 250;
 
 /**
- * 是不是方向动作。
+ * 估算会话流渲染行的总高度（像素），用来给滚动设上限。
+ * 与 <style> 里的 .turn-q / .turn-p / .turn-h / .turn-li 尺寸对应：
+ * 正文 16px 字、24px 行高，一行约 26 个汉字。
  *
- * @param {string} action
- * @returns {boolean}
+ * @param {Array<{ cls: string, text: string }>} rows
+ * @returns {number}
  */
-function isDirectionAction(action) {
-    return DIRECTION_ACTIONS.indexOf(action) >= 0;
-}
-
-/**
- * 是不是「往上一档」的方向。
- *
- * ⚠️ 真机一次滑动发的是**一对**方向键（后滑 = `Left`+`Up`），
- * 两个键的到达顺序**不保证**。
- * 所以 `Left`/`Up` 必须同义、`Right`/`Down` 必须同义 ——
- * 只有这样，滑动的方向才与到达顺序无关，一次滑动才走一档。
- *
- * @param {string} action
- * @returns {boolean}
- */
-function isPrevDirection(action) {
-    return action === ACTION.UP || action === ACTION.LEFT;
+function estimateRowsHeight(rows) {
+    let h = 0;
+    for (const r of rows || []) {
+        const text = (r && r.text) || '';
+        const cls = (r && r.cls) || '';
+        const lines = Math.max(1, Math.ceil(text.length / 26));
+        if (cls.indexOf('turn-h') === 0) h += lines * 22 + 12;
+        else h += lines * 24 + 8;
+    }
+    return h + 24;
 }
 
 export default {
@@ -235,15 +217,11 @@ export default {
         /** 运限层是否可用（端侧引擎没加载时不可用） */
         layersReady: false,
         sourceLabel: '',
-        sensorLabel: '',
         /**
-         * 最近一次输入的**原始键值**（例：`ArrowLeft`、`GlobalHook`、`Enter`）。
-         *
-         * 为什么把它显示出来：真机上报的到底是 `code` 还是 `key`、
-         * 镜腿点按是不是只有 `GlobalHook` —— 这些**源码里读不出来**，
-         * 只有真机能回答（DEVICE-CHECKLIST §1.5 T2）。
+         * 盘面页的焦点停在**中宫**（「切换运限层」那一格）。
+         * 焦点环 = 外圈十二宫 + 中宫：辰 → 中宫 → 巳，单击中宫就换一层。
          */
-        lastInput: '',
+        centerFocus: false,
         /** 状态行（端侧计算 / 正在听 / 正在推演） */
         statusLine: '',
         /** 盘面页中宫的状态行（只有计算来源 + 瞬时状态，不带诊断信息） */
@@ -279,8 +257,12 @@ export default {
         noticeLabel: '',
 
         /* ---- 盘面页（中宫 = 常驻对话区） ---- */
-        /** 焦点行：当前宫（改版后只留一个宫名） */
-        focusLine: '',
+        /** 焦点行：当前宫（改版后只留一个宫名）；排盘完成前是加载提示 */
+        focusLine: '正在排盘……',
+        /** 中宫是否处于焦点（模板不写三元表达式，用现成的 class 字段） */
+        centerClass: '',
+        /** 中宫最后一行：状态 + 操作提示 */
+        centerFoot: '',
         /** 焦点副信息行：层（本命 · 大限 32-41 岁）+ 示例盘 / 时辰标注，合成一行 */
         focusSub: '',
         /** 焦点详情行：命主身主（本命层）/ 本层落位与四化（运限层） */
@@ -370,29 +352,15 @@ export default {
          *
          * 探测结果决定对话页底部那条「问答入口」区出不出现：
          *  · 有键盘（模拟器 / 电脑）⇒ 给**可点的建议语 + 输入框**；
-         *  · 没有键盘（眼镜）⇒ 只给「双击问这一句」，**不出现输入框**。
+         *  · 没有键盘（眼镜）⇒ 只给「单击开口问」，**不出现输入框**。
          */
         this.setData({ canType: canTypeText() });
-        this._cursor = createCursorState();
-        this._tilt = createTiltState();
-        /**
-         * 镜腿输入路由（真机契约层）。
-         *
-         * `onAction` 只接**异步**动作 —— 镜腿点按的延迟确认
-         * （GlobalHook 挂起 ~300ms 后才敢确认）是在定时器里触发的，
-         * 没有返回值可拿，只能走回调。
-         */
-        this._input = createInputRouter({
-            onAction: (action) => {
-                /**
-                 * **异步动作**（镜腿点按的延迟确认）走这里 ——
-                 * 它是在契约层的定时器里触发的，没有返回值可拿。
-                 */
-                console.info(`[ziwei-agent] input 延迟确认 → ${action}`);
-                this._dispatchKey(action);
-            }
-        });
-        this._sensorMode = 'none';
+        /** 预先加载 wx 宿主模块（播报 / 网络 / 存储的兼容通道），只加载一次 */
+        loadWx();
+        /** 镜腿输入路由（lib/temple-input.js）：同步返回动作，没有定时器 */
+        this._input = createInputRouter();
+        /** 每个动作最近一次是否被页面接管（决定 keyup 时要不要 preventDefault） */
+        this._handled = {};
         this._readingCache = null;
         this._citationLabel = '';
         this._lastError = '';
@@ -402,6 +370,7 @@ export default {
         this._askSeq = 0;
         /** 解读代际令牌：同上 */
         this._readingSeq = 0;
+        this._chartSeq = 0;
         /** 是否正在识别中（防重复触发） */
         this._listening = false;
         /**
@@ -437,37 +406,44 @@ export default {
          *   `initStorage()` 自带 1500ms 超时：万一 wx 卡住，最坏是回示例盘，不是白屏。
          */
         initStorage().then(() => {
+            if (this._chartSeq !== 0) return;
             this.setData({ profileCount: (loadProfiles() || []).length });
             const { birth, demo } = resolveInitialBirth(query, latestProfile());
-            this._birth = birth;
             this._chart(birth, { demo, persist: !demo });
         });
     },
 
     onReady() {
-        this._startSensors();
+        this._viewReady = true;
+        this._startHeadInput();
     },
 
-    onUnload() {
-        this._stopSensors();
-        /** 清掉挂起的镜腿确认定时器，别让回调打到已销毁的页面上 */
-        if (this._input) this._input.cancel();
-        /** 作废一切挂起的语音识别 / 回答响应 */
+    onShow() {
+        this._hidden = false;
+        this._startHeadInput();
+    },
+
+    onHide() {
+        this._hidden = true;
+        this._stopHeadInput();
+        /** 眼镜摘下 / 切到后台：停掉识别与播报，作废迟到的识别结果 */
         this._voiceSeq += 1;
-        this._askSeq += 1;
-        this._readingSeq += 1;
+        this._listening = false;
         cancelListen();
         stopSpeaking();
     },
 
-    onVoiceWakeup(event) {
-        // 唤醒即回到盘面，避免用户停在别的屏
-        if (this.data.screen === SCREEN.CHAT) {
-            this._goBoard();
-        }
-        if (!this._sensorMode || this._sensorMode === 'none') {
-            this._startSensors();
-        }
+    onUnload() {
+        this._viewReady = false;
+        this._stopHeadInput();
+        this._chartSeq += 1;
+        /** 作废一切挂起的语音识别 / 回答响应 */
+        this._voiceSeq += 1;
+        this._askSeq += 1;
+        this._readingSeq += 1;
+        this._listening = false;
+        cancelListen();
+        stopSpeaking();
     },
 
     /* ================================================================ *
@@ -475,181 +451,99 @@ export default {
      * ================================================================ */
 
     /**
-     * 按键**按下**。
-     *
-     * 为什么同时挂 onKeyDown 和 onKeyUp：
-     * 镜腿滑动是一个**手势**，真机有可能只报 keydown（手指还没抬起），
-     * keyup 迟迟不来；只挂 onKeyUp 的页面在真机上就是「按了没反应」。
-     * 官方事件文档也把 onKeyDown 的用途写成「按下瞬间的焦点移动或状态反馈」。
-     *
-     * 一次物理操作只执行一次，靠 lib/temple-input.js 的按下/抬起配对保证。
+     * 按键**按下**：方向键在这里就执行（即时反馈）。
+     * 官方：onKeyDown 用于即时反馈，宿主默认行为在 onKeyUp 之后执行。
      */
     onKeyDown(event) {
         this._feedKey(event, 'down');
     },
 
     /**
-     * 按键**抬起**。
+     * 按键**抬起**：页面接管了的键在这里 `preventDefault()`。
      *
-     * ⚠️ `preventDefault()` 必须在**所有分支之前**无条件调用。
-     *
-     * 官方事件文档写明 keyup 的宿主默认行为：
-     *   · `Backspace` → 返回上一页或请求关闭应用；
-     *   · `ArrowUp` / `ArrowDown` → 滚动根视图；
-     *   · `Enter` → 进入导航模式或激活当前目标。
-     *
-     * 之前这段代码把 `preventDefault()` 放在函数**末尾**，
-     * 而且解读/追问/录入三个浮层分支都提前 `return` 了 —— 于是：
-     *   · 在解读或追问页按返回键 → 页关了，**应用也一起退了**；
-     *   · 在页上按确认键 → 同时**进入宿主导航模式**，
-     *     之后方向键被导航层吃掉，表现为「滑动切不动 / 无法产生交互」。
+     * ⚠️ 盘面页的返回键（Backspace）**不接管** —— 交给宿主默认行为退出智能体。
      */
     onKeyUp(event) {
         this._feedKey(event, 'up');
     },
 
     /**
-     * 按键统一入口：归一化 → 接管默认行为 → 交给输入路由。
+     * 按键统一入口：归一化 → 输入路由 → 分发 → （keyup）决定是否接管默认行为。
      *
-     * @param {Object} event 宿主派发的按键事件
+     * @param {Object} event 宿主派发的按键事件（读 event.code）
      * @param {'down' | 'up'} phase
      */
     _feedKey(event, phase) {
         const action = normalizeKey(event);
         if (!action) return;
 
-        /**
-         * 只在 keyup 阶段接管默认行为。
-         *
-         * 官方把默认行为挂在 keyup 上；而在 keydown 里调 preventDefault()
-         * 有可能让宿主不再投递 keyup —— 那样配对状态永远悬着，
-         * 下一次同键按压会被当成「重复按下」吞掉。
-         */
-        if (phase === 'up' && typeof event.preventDefault === 'function') {
+        const emitted = this._input.feed(action, phase);
+        let handled;
+        if (emitted) {
+            handled = this._dispatchKey(emitted) !== false;
+            this._handled[action] = handled;
+        } else {
+            /** 被吸收的键（配对的抬起 / 同一次滑动里的其余方向键）沿用这一组的接管决定 */
+            handled = this._handled[action] !== undefined ? this._handled[action] : action !== ACTION.BACK;
+        }
+
+        if (phase === 'up' && handled && action !== ACTION.TEMPLE && typeof event.preventDefault === 'function') {
             try {
                 event.preventDefault();
             } catch (err) {
-                /* 宿主不支持就算了，不能因此把按键整个丢掉 */
+                /* 宿主不支持就算了 */
             }
         }
 
-        /**
-         * 最近输入的原始键值 —— 真机上机第一分钟就能看到设备到底报了什么，
-         * 不用再靠猜（DEVICE-CHECKLIST §1.5 T2）。
-         */
-        const raw = rawKeyLabel(event);
-        if (raw && raw !== this.data.lastInput) {
-            const short = raw.length > 12 ? raw.slice(0, 12) : raw;
-            this.setData({ lastInput: short });
-            this._refreshStatus(undefined, undefined, short ? `按键 ${short}` : '');
-        }
-
-        const emitted = this._input.feed(action, phase);
-
-        /**
-         * **真机日志自证**：把「设备报了什么 → 归一化成什么 → 最终执行了什么」打全。
-         *
-         * 「（吸收）」表示这一次被契约层吃掉了（配对键、回声、冷却）——
-         * 「按了没反应」和「被吞了」在界面上长得一样，日志能区分。
-         */
         console.info(
-            `[ziwei-agent] input ${phase} raw=${raw || '-'} action=${action} ` +
-                (emitted ? `→ ${emitted}` : '→ （吸收）')
+            `[ziwei-agent] key ${phase} ${rawKeyLabel(event) || '-'} → ${emitted || '（吸收）'}` +
+                (phase === 'up' ? (handled ? ' 接管' : ' 交给宿主') : '')
         );
-
-        if (emitted) this._dispatchKey(emitted);
     },
 
     /**
      * 动作分发 —— 页面交互的唯一入口。
      *
-     * 键位语义（**全部按真机手势实测表**对齐，见 DEVICE-CHECKLIST §1.5）：
+     * 每屏只有三个动作，全部是 Rokid 眼镜的通用手势：
      *
-     * | 手势 | 真机键值 | 盘面页 | 对话页 | 录入页 |
-     * |---|---|---|---|---|
-     * | 前滑 | `ArrowRight`+`ArrowDown` | 下一宫 | 往下翻 | — |
-     * | 后滑 | `ArrowLeft`+`ArrowUp` | 上一宫 | 往上翻 | — |
-     * | 单击 | `GlobalHook`→`Enter` | 问这一宫 | 开口说话 | 开始识别 |
-     * | 双击 | `GlobalHook`×2→`Backspace` | 切时间层 | 问建议语 | — |
-     * | 返回 | 裸 `Backspace` | 退出应用 | 回盘面 | 回盘面 |
-     *
-     * ⚠️ **为什么每个手势在每屏只有一个含义**：
-     * 之前的版本里单击在三个屏分别是「听解读 / 进追问 / 发送追问」，
-     * 双击是「切层 / 关浮层 / 换预设问题」—— 同一手势三套语义，
-     * 用户每换一个屏就要重新记一次，这是「交互和逻辑全是问题」的主要来源。
-     * 社区实战的结论也是「**每屏只给两个动作**」。
-     *
-     * ⚠️ **「换生辰」为什么不在手势里**：
-     * 盘面页只有 4 个手势（滑动 / 单击 / 双击 / 返回），而产品要的动作有 5 个：
-     * 选宫、问这宫、切层、换生辰、退出。硬塞进去必然有一个手势背两个意思。
-     * 所以**换生辰走语音** —— 对话页开口说话，说的是生辰就重排，说的是问题就追问。
-     * 这也符合眼镜的形态：**说话本来就是这里最自然的输入**，
-     * 而「双击换生辰」在真机上是最容易被误触成切层的手势。
-     *
-     * ⚠️ **为什么四个方向键一律同义**：
-     * 真机一次滑动发的是**一对**方向键（前滑 `Right`+`Down`，后滑 `Left`+`Up`），
-     * 上下键从来不是独立手势 —— 只是配对键。
-     * 所以「上下切层、左右选宫」那套旧映射在真机上等于
-     * **一次滑动同时触发两个动作域**（切宫 + 切层），
-     * 表现就是评审说的「arrow 滑动事件问题 / 焦点切换问题 / 无法切换」。
+     * | 手势 | 盘面页 | 对话页 | 录入页 |
+     * |---|---|---|---|
+     * | 滑动 | 沿外圈换宫（经过中宫） | 翻正文 | — |
+     * | 单击（Enter） | 解读这一宫 / 中宫=切运限层 | 开口问（失败的一轮=重试） | 开始识别 |
+     * | 双击（Backspace） | 退出（宿主默认） | 回盘面 | 回盘面 |
      *
      * @param {string} action
+     * @returns {boolean} false = 页面没接管，交给宿主默认行为
      */
     _dispatchKey(action) {
         const screen = this.data.screen;
 
         if (screen === SCREEN.INPUT) {
             if (action === ACTION.CONFIRM) this._startVoiceInput();
-            else if (action === ACTION.BACK) this._closeInput();
-            /**
-             * 双击在录入页**没有动作**：
-             * 这一层只有「开始识别」和「取消重录」两件事，
-             * 双击（换一个）在这里没有可换的东西。
-             */
-            return;
+            else if (action === ACTION.BACK) return this._closeInput();
+            return true;
         }
 
         if (screen === SCREEN.CHAT) {
-            if (action === ACTION.BACK) this._goBoard();
-            /**
-             * 对话页：双击 = **用建议语发问**。
-             *
-             * 为什么不是「回盘面」：眼镜上没有键盘，语音是唯一提问通道，
-             * 而语音在嘈杂环境里识别率不稳定（社区实测：一句含混的话识别正确率不到一半）。
-             * 只有语音路径 = 只要识别失败一次，用户就彻底问不了。
-             * 建议语是**不依赖识别的兜底路径**，必须留在最好按到的位置（双击）。
-             */
-            else if (action === ACTION.DOUBLE) this._askSuggestion();
-            else if (action === ACTION.CONFIRM) this._startVoiceQuestion();
-            else if (isDirectionAction(action)) {
-                this._scrollChat(isPrevDirection(action) ? -1 : 1);
-            }
-            return;
+            if (this.data.profilePanel && action === ACTION.BACK) {
+                this.setData({ profilePanel: false, profileRows: [] });
+            } else if (action === ACTION.BACK) this._goBoard();
+            else if (action === ACTION.CONFIRM) this._chatConfirm();
+            else if (isDirection(action)) this._scrollChat(isForward(action) ? 1 : -1);
+            return true;
         }
 
-        /**
-         * 盘面页：**四个方向键一律选宫**（真机只有一维手势轴）。
-         */
-        if (action === ACTION.LEFT || action === ACTION.UP) {
-            this._stepPalace(-1);
-        } else if (action === ACTION.RIGHT || action === ACTION.DOWN) {
-            this._stepPalace(1);
-        } else if (action === ACTION.CONFIRM) this._askPalace();
-        /**
-         * **双击 = 切时间层**。
-         *
-         * 为什么不给方向键：方向键整条让给选宫了（真机只有一维手势）。
-         * 为什么不用倾斜通道：倾斜通道是**准星不可用时的兜底**，职责是选宫。
-         * 双击是唯一「镜腿 + 真机可测 + 模拟器可测」的独立手势，
-         * 拿它做「换一层」最稳（同一族项目（言值）也是这个用法）。
-         *
-         * ⚠️ 「换生辰」**不占手势**，走语音（见对话页单击）。
-         * 之前返回键承担「换生辰」，导致**用户想退出应用却退不掉**，
-         * 而且一按就把自己辛苦排的盘抹掉。退出改回返回键。
-         */
-        else if (action === ACTION.DOUBLE) this._cycleLayer(1);
-        /** 返回键 = 退出应用（用户必须能退出） */
-        else if (action === ACTION.BACK) this.finish();
+        if (isDirection(action)) {
+            this._stepPalace(isForward(action) ? 1 : -1);
+            return true;
+        }
+        if (action === ACTION.CONFIRM) {
+            if (this.data.centerFocus) this._cycleLayer(1);
+            else this._askPalace();
+            return true;
+        }
+        /** 盘面页返回 = 退出智能体：不接管，交给宿主默认行为 */
+        return false;
     },
 
     /* ================================================================ *
@@ -662,13 +556,13 @@ export default {
      */
 
     async _chart(birth, opts = {}) {
+        const seq = ++this._chartSeq;
+        this._readingSeq += 1;
+        this._askSeq += 1;
+        this._voiceSeq += 1;
+        this._listening = false;
+        cancelListen();
         const demo = opts.demo === true;
-        /**
-         * 示例盘状态记在**实例**上，不靠 `data.noticeLabel` 判断 ——
-         * `setData` 是异步落地的，刚排完盘时 `data.noticeLabel` 还是旧值，
-         * 拿它判断会得出「还是示例盘」的错误结论。
-         */
-        this._isDemo = demo;
         /**
          * 换盘必清：解读缓存、引文标注、会话流、追问上下文都是**上一张盘**的，
          * 不清掉用户会读到旧人的解读（缓存按维度命中，新盘照中）。
@@ -681,15 +575,16 @@ export default {
         this.setData({ ready: false, errorText: '' });
         try {
             const result = await resolveChart(birth);
+            if (seq !== this._chartSeq) return;
             const board = buildBoard(result.chart);
             const mingBranch =
                 result.chart && typeof result.chart.mingGongBranch === 'number'
                     ? result.chart.mingGongBranch
                     : 0;
 
-            this._cursor = createCursorState({ branch: mingBranch });
-            this._tilt = createTiltState({ branch: mingBranch });
             this._chartJson = result.chart;
+            this._birth = birth;
+            this._isDemo = demo;
 
             /**
              * 运限层：端侧引擎才算得出（引擎已打包进 assets/engine.js）。
@@ -732,11 +627,12 @@ export default {
                  * 关掉生辰录入页。
                  *
                  * ⚠️ 这里以前**漏了**，后果是：用户说完生辰 → 解析成功 → 排盘成功，
-                 * 但录入页还盖在盘面上；录入页态下按返回键是 `this.finish()`（退出应用），
+                 * 但录入页还盖在盘面上；录入页态下按返回键会退出智能体，
                  * 于是用户**永远看不到自己刚排出来的盘**，只能退出重开。
                  * 眼镜上没有别的出口 —— 模拟器没有麦克风，这条路径以前从没被跑到过。
                  */
                 screen: SCREEN.BOARD,
+                centerFocus: false,
                 cells: markActive(board.cells, mingBranch),
                 center: board.center,
                 selectedBranch: mingBranch,
@@ -759,6 +655,7 @@ export default {
             this._refreshStatus('', result.source === 'device' ? '端侧计算' : '服务端计算');
             this._syncChat();
         } catch (err) {
+            if (seq !== this._chartSeq) return;
             console.info(
                 '[ziwei-agent] 排盘失败：',
                 err && err.message ? err.message : String(err)
@@ -825,7 +722,7 @@ export default {
         const cell = cellAt(board.cells, branch);
 
         this.setData({
-            cells: markActive(board.cells, branch),
+            cells: markActive(board.cells, this.data.centerFocus ? -1 : branch),
             layerKey: key,
             layerTitle: view.layerTitle,
             layerSub: view.layerSub,
@@ -842,14 +739,8 @@ export default {
     /**
      * 切时间层。
      *
-     * ⚠️ **入口是镜腿双击，不是方向键**。
-     *
-     * 真机的镜腿手势只有一维：前滑 = `ArrowRight`+`ArrowDown` 一对，
-     * 后滑 = `ArrowLeft`+`ArrowUp` 一对 —— 上下键**只是滑动的配对键**，
-     * 从来不是独立手势。所以方向键整条让给选宫（核心交互），
-     * 切层交给**双击**（`GlobalHook`×2 → 补发 `Backspace`）。
-     *
-     * ⚠️ 双击没有方向，所以只能**向前循环**（本命 → 大限 → 流年 → 流月 → 本命）。
+     * 入口：盘面焦点停在**中宫**时单击（双击是 Rokid 通用的「返回」，不再占用）。
+     * 只向前循环：本命 → 大限 → 流年 → 流月 → 本命。
      */
     _cycleLayer(delta) {
         if (!this._layersReady) return;
@@ -886,57 +777,32 @@ export default {
          * **新口径**「滑动看正文」—— 滑动就是滚动当前看到的文字，
          * 不再把它说成「翻会话流」这个用户没概念的功能。
          *
-         * ⚠️ 方向仍然不变：真机前滑 = `Right`+`Down` ⇒ `isPrevDirection` 为假
+         * ⚠️ 方向：真机前滑 = `Right`+`Down` ⇒ `isForward` 为真
          * ⇒ 滚动量 +1 ⇒ 往下。会话流是**倒序**的（最新在最上），
          * 往下 = 先看完最新这一轮的后半段，再看到更早的一轮。
          */
-        if (screen === SCREEN.CHAT) return '滑动看正文　单击开口问　双击问建议语';
-        return '滑动选宫　单击问这宫　双击切层';
+        if (screen === SCREEN.CHAT) return '滑动看正文　单击开口问　双击返回';
+        if (this.data.centerFocus) return '单击切换运限层　双击退出';
+        return '滑动选宫　单击解读　双击退出';
     },
 
     /**
-     * 中宫 / 页脚的状态行：传感器通道 + 计算来源 + 最近一次输入的原始键值。
-     *
-     * @param {string} [sourceLabel] 传了就用传值，否则用 data 里已有的
-     * @param {string} [lastInput] 传了就用传值，否则用 data 里已有的
-     * @returns {string}
-     */
-    /**
-     * 重算两处状态行。
-     *
-     * ⚠️ **为什么要分成两行、两种内容**：
-     * · 盘面页中宫的 `statusLine` 是**诊断行** ——
-     *   传感器通道 + 计算来源 + 最近一次输入的**原始键值**。
-     *   真机上**看不到开发者工具**，这行是唯一能自证
-     *   「设备到底报了什么键、间隔多少」的地方（DEVICE-CHECKLIST §1.5 T2 / E19）。
-     *   但光秃秃一个 `Enter` 用户看不懂 ⇒ 前面加「按键」两个字。
-     * · 对话页页脚的 `footStatus` 是**用户行** —— 计算来源 + 瞬时状态。
-     *   传感器通道和原始键值是给验收人员看的，
-     *   不该混进用户长时间停留的页面。
+     * 重算状态行（计算来源 + 瞬时状态），盘面中宫与对话页底条共用。
      *
      * @param {string} [extra] 瞬时状态（正在听 / 正在推演 / 没听清）；不给就沿用 data 里的
      * @param {string} [sourceOverride] 计算来源（排盘那一刻 data 里还是旧值）
-     * @param {string} [keyOverride] 最近按键（这一轮刚按下的）
      * @returns {void}
      */
-    _refreshStatus(extra, sourceOverride, keyOverride) {
+    _refreshStatus(extra, sourceOverride) {
         const t = extra !== undefined ? extra : this.data.transient || '';
         const source = sourceOverride !== undefined ? sourceOverride : this.data.sourceLabel;
-        const key =
-            keyOverride !== undefined
-                ? keyOverride
-                : this.data.lastInput
-                    ? `按键 ${this.data.lastInput}`
-                    : '';
+        const status = [source, t].filter(Boolean).join('　');
         this.setData({
             transient: t,
-            statusLine: [this.data.sensorLabel, source, t || key].filter(Boolean).join('　'),
-            footStatus: [source, t].filter(Boolean).join('　'),
-            /**
-             * 盘面页中宫那一行只留**用户看得懂的两样**（计算来源 + 瞬时状态），
-             * 诊断信息（传感器通道 + 原始键值）不进中宫 —— 中宫只有 240px 宽。
-             */
-            centerStatus: [source, t].filter(Boolean).join('　')
+            statusLine: status,
+            footStatus: status,
+            centerStatus: status,
+            centerFoot: [status, this._hintFor(this.data.screen)].filter(Boolean).join(' · ')
         });
     },
 
@@ -950,6 +816,7 @@ export default {
      * @returns {string}
      */
     _focusLine() {
+        if (this.data.centerFocus) return '切换运限层';
         return this.data.selectedName || '命宫';
     },
 
@@ -965,9 +832,9 @@ export default {
      * @returns {string}
      */
     _focusSub() {
-        const parts = ['本命'];
-        if (this.data.layerKey !== 'natal') {
-            parts.push(this.data.layerTitle || '');
+        const parts = [this.data.layerKey === 'natal' ? '本命盘' : this.data.layerTitle || ''];
+        if (this.data.layerKey !== 'natal' && this.data.layerRole && !this.data.centerFocus) {
+            parts.push(`本层${this.data.layerRole}`);
         }
         if (this.data.noticeLabel) parts.push(this.data.noticeLabel);
         return parts.filter(Boolean).join(' · ');
@@ -1054,6 +921,8 @@ export default {
             digestAnswer: digest.answer,
             digestLead,
             focusLine: this._focusLine(),
+            centerClass: this.data.centerFocus ? 'on' : '',
+            centerFoot: [this.data.centerStatus, this._hintFor(this.data.screen)].filter(Boolean).join(' · '),
             focusSub: this._focusSub(),
             focusDetail: this._focusDetail(),
             stripCells: this._stripCells(),
@@ -1168,6 +1037,7 @@ export default {
      * @returns {Promise<void>}
      */
     async _askPalace() {
+        if (!this.data.ready) return;
         const cell = cellAt(this.data.cells, this.data.selectedBranch);
         if (!cell) return;
 
@@ -1201,6 +1071,8 @@ export default {
             kind: TURN_KIND.READING,
             focus: `本命${cell.name} · ${dimension ? DIMENSION_LABELS[dimension] : '命盘'}${roleText}`
         });
+        /** 记下是哪一宫 —— 失败重试时回到这一宫，而不是用户后来滑到的那一宫 */
+        turn.branch = cell.branch;
         this._turns = appendTurn(this._turns, turn, MAX_TURNS);
         this._goChat();
         /**
@@ -1215,11 +1087,11 @@ export default {
 
         const seq = ++this._readingSeq;
         try {
-            const text = await this._readingFor(cell, dimension);
+            const text = await this._readingFor(dimension, seq);
             if (seq !== this._readingSeq) return;
             this._settleTurn(turn.id, { answer: text, citation: this._citationLabel || '' });
             /** 接在宫位摘要后面播（enqueue），不打断摘要 */
-            speak(text, { replace: false });
+            if (!this._hidden) speak(text, { replace: false });
         } catch (err) {
             if (seq !== this._readingSeq) return;
             this._settleTurn(turn.id, {
@@ -1230,7 +1102,46 @@ export default {
     },
 
     /**
-     * 对话页双击 —— **用建议语发问**（不依赖语音识别的兜底路径）。
+     * 对话页单击：
+     *  · 最新一轮失败了 ⇒ **重试这一轮**（界面上写的就是「单击重试」）；
+     *  · 宿主没有语音识别 ⇒ 问当前建议语；
+     *  · 否则 ⇒ 开口问。
+     */
+    _chatConfirm() {
+        const turns = this._turns || [];
+        const latest = turns.length ? turns[turns.length - 1] : null;
+        if (latest && latest.failed && !this._askLoading) {
+            this._retryTurn(latest);
+            return;
+        }
+        if (!canListen()) {
+            this._askSuggestion();
+            return;
+        }
+        this._startVoiceQuestion();
+    },
+
+    /**
+     * 重试失败的一轮：把失败那一轮拿掉，用同样的问题重新问。
+     *
+     * @param {Object} turn
+     */
+    _retryTurn(turn) {
+        this._turns = (this._turns || []).filter((t) => t.id !== turn.id);
+        if (turn.kind === TURN_KIND.READING && typeof turn.branch === 'number') {
+            this.setData({
+                selectedBranch: turn.branch,
+                centerFocus: false,
+                cells: markActive(this.data.cells, turn.branch)
+            });
+            this._askPalace();
+            return;
+        }
+        this._submitAsk(turn.question);
+    },
+
+    /**
+     * 用建议语发问 —— 宿主没有语音识别能力时（模拟器）单击走这里。
      *
      * @returns {Promise<void>}
      */
@@ -1318,7 +1229,7 @@ export default {
             return;
         }
         this.setData({ profilePanel: false, profileRows: [] });
-        this._birth = {
+        const birth = {
             year: p.year,
             month: p.month,
             day: p.day,
@@ -1328,15 +1239,14 @@ export default {
             hourEstimated: p.hourEstimated === true
         };
         speak('好，换盘');
-        await this._chart(this._birth);
+        await this._chart(birth);
     },
 
     /**
      * 点一条建议语 → 直接发问（**有键盘的宿主上的鼠标路径**）。
      *
      * ⚠️ **眼镜上 `bindtap` 不会触发**（眼镜没有触摸）——
-     * 眼镜上的同一件事走「双击 = 问建议语」（`_askSuggestion`）
-     * 与「准星选中 + 单击」（第二批）。
+     * 眼镜上的同一件事走「单击开口问」；没有语音识别的宿主单击走建议语（`_askSuggestion`）。
      *
      * @param {number} index 建议语序号
      * @returns {Promise<void>}
@@ -1467,9 +1377,12 @@ export default {
          */
         const birth = parseBirthFromSpeech(text);
         if (birth) {
-            this._birth = birth;
             speak('好，重新给你排盘');
             await this._chart(birth);
+            return;
+        }
+        if (this._isDemo) {
+            this._openInput();
             return;
         }
 
@@ -1491,7 +1404,7 @@ export default {
      */
     async _submitAsk(question) {
         const q = normalizeQuestion(question);
-        if (!q) return;
+        if (!q || !this.data.ready || this._isDemo) return;
         if (this._askLoading) {
             /**
              * 推演期间再按一次 —— **不能静默丢弃**（2026-11-14 缺陷 A）。
@@ -1535,7 +1448,7 @@ export default {
             this._askTurns.push({ question: q, answer });
             if (this._askTurns.length > 3) this._askTurns.shift();
             this._refreshStatus('');
-            speak(answer);
+            if (!this._hidden) speak(answer);
         } catch (err) {
             if (seq !== this._askSeq) return;
             this._askLoading = false;
@@ -1559,33 +1472,28 @@ export default {
     /**
      * 取某宫的解读原文（**数据集原文检索**，不是模型生成）。
      *
-     * @param {Object} cell
      * @param {string|null} dimension
+     * @param {number} seq
      * @returns {Promise<string>}
      */
-    async _readingFor(cell, dimension) {
-        if (this._readingCache) {
-            const hit = this._readingCache.find((d) => d.key === dimension);
-            if (hit) return hit.text;
+    async _readingFor(dimension, seq) {
+        if (!this._readingCache) {
+            const res = await requestReading(this._birth);
+            if (seq !== this._readingSeq) return '';
+            if (res && res.status === 'not-covered') {
+                return res.message || '数据集尚未收录这张盘。';
+            }
+            if (!res || res.status !== 'ok' || !Array.isArray(res.dimensions)) {
+                throw new Error('invalid reading response');
+            }
+            this._readingCache = res.dimensions;
+            this._citationLabel = res.citationModeLabel || '';
         }
-
-        const res = await requestReading(this._birth);
-        if (!res || res.status !== 'ok' || !Array.isArray(res.dimensions)) {
-            throw new Error((res && res.message) || 'not-covered');
-        }
-        this._readingCache = res.dimensions;
-
-        /**
-         * 引文模式要**在界面上披露** —— 用户得知道当前拿到的文本是什么形态
-         * （受限引文是不是被降级过）。这是许可要求，不是装饰。
-         */
-        this._citationLabel = (res && res.citationModeLabel) || '';
-
-        const hit = res.dimensions.find((d) => d.key === dimension);
+        const hit = this._readingCache.find((d) => d.key === dimension);
         if (hit && hit.text) return hit.text;
 
         // 该宫没有对应维度时，退到总览
-        const fallback = res.dimensions.find((d) => d.key === 'overview');
+        const fallback = this._readingCache.find((d) => d.key === 'overview');
         return fallback ? fallback.text : '这一段解读暂时没有收录。';
     },
 
@@ -1614,9 +1522,13 @@ export default {
      * @returns {void}
      */
     _goBoard() {
+        this._voiceSeq += 1;
+        this._listening = false;
+        cancelListen();
         this._askSeq += 1;
         this._readingSeq += 1;
         this._askLoading = false;
+        this._turns = this._turns.filter((turn) => !turn.pending);
         stopSpeaking();
         this.setData({
             screen: SCREEN.BOARD,
@@ -1636,142 +1548,108 @@ export default {
      * @param {number} delta -1 往上 / +1 往下
      */
     _scrollChat(delta) {
-        const next = Math.max(0, this.data.chatScrollTop + delta * SCROLL_STEP_PX);
-        this.setData({ chatScrollTop: next });
-    },
-
-    /* ================================================================ *
-     * 传感器
-     * ================================================================ */
-
-    _startSensors() {
-        if (this._sensorMode !== 'none') return;
-
-        try {
-            const sensor = new AbsoluteOrientationSensor({ frequency: SENSOR.FREQUENCY });
-            this._orient = sensor;
-            this._orientGotFrame = false;
-
-            sensor.addEventListener('reading', () => {
-                this._orientGotFrame = true;
-                /** 对话页开着时转头不得在会话背后换宫 */
-                if (this.data.screen !== SCREEN.BOARD) return;
-                const q = sensor.quaternion;
-                if (!q) return;
-                const res = updateCursor(this._cursor, q);
-                this._cursor = res.state;
-                if (res.changed) this._select(res.branch);
-            });
-
-            sensor.addEventListener('error', () => {
-                this._fallbackToTilt();
-            });
-
-            sensor.start();
-
-            // 宿主可能没开绝对方向能力（文档明确提示要显式 enable）：
-            // 首帧超时即认定不可用，落到加速度计通道。
-            this._orientTimer = setTimeout(() => {
-                if (!this._orientGotFrame) this._fallbackToTilt();
-            }, SENSOR.FIRST_FRAME_TIMEOUT_MS);
-
-            this._sensorMode = 'cursor';
-            this.setData({
-                sensorLabel: '头部准星'
-            });
-            this._refreshStatus();
-        } catch (err) {
-            this._fallbackToTilt();
-        }
-    },
-
-    _fallbackToTilt() {
-        if (this._sensorMode === 'tilt') return;
-        this._sensorMode = 'tilt';
-        this.setData({
-            sensorLabel: '抬头选宫'
-        });
-        this._refreshStatus();
-
-        try {
-            const sensor = new Accelerometer({ frequency: SENSOR.FREQUENCY });
-            this._accel = sensor;
-            sensor.addEventListener('reading', () => {
-                /** 对话页开着时抬头低头不得在会话背后换宫 */
-                if (this.data.screen !== SCREEN.BOARD) return;
-                const res = updateTilt(this._tilt, {
-                    x: sensor.x,
-                    y: sensor.y,
-                    z: sensor.z
-                });
-                this._tilt = res.state;
-                /**
-                 * 抬头/低头 = **选宫**（沿盘面外圈走一宫）。
-                 *
-                 * ⚠️ 用 `res.direction`（±1）走 `stepRing`，
-                 * 不能直接用 `res.branch` —— 那是倾斜自己的计数器，
-                 * 与当前选中的宫无关。
-                 */
-                if (res.changed) this._stepPalace(res.direction);
-            });
-            sensor.start();
-        } catch (err) {
-            this._sensorMode = 'none';
-            this.setData({
-                sensorLabel: '镜腿选宫'
-            });
-            this._refreshStatus();
-        }
-    },
-
-    _stopSensors() {
-        if (this._orientTimer) {
-            clearTimeout(this._orientTimer);
-            this._orientTimer = null;
-        }
-        try {
-            if (this._orient) this._orient.stop();
-        } catch (err) {
-            /* ignore */
-        }
-        try {
-            if (this._accel) this._accel.stop();
-        } catch (err) {
-            /* ignore */
-        }
-        this._orient = null;
-        this._accel = null;
         /**
-         * 复位通道状态 —— 否则 onVoiceWakeup 的「none 才重启」判断
-         * 永远为假，传感器停过一次就再也起不来。
+         * 上限按内容高度估出来 —— 以前没有上限，往下滑过头之后
+         * scrollTop 记成了一个比内容还大的数，再往回滑要白滑好几次才动。
          */
-        this._sensorMode = 'none';
+        const max = Math.max(0, estimateRowsHeight(this.data.chatRows) - CHAT_VIEWPORT_PX);
+        const next = Math.min(max, Math.max(0, this.data.chatScrollTop + delta * SCROLL_STEP_PX));
+        if (next !== this.data.chatScrollTop) this.setData({ chatScrollTop: next });
     },
 
-    /* ================================================================ *
-     * 选宫
-     * ================================================================ */
+    _stopHeadInput() {
+        clearTimeout(this._firstFrameTimer);
+        const sensor = this._headSensor;
+        // stop 也可能触发 error。先撤销所有权，旧回调不能重启采样。
+        this._headSensor = null;
+        if (sensor) {
+            try { sensor.stop(); } catch (err) { /* 宿主可能已经停采 */ }
+        }
+    },
+
+    _startHeadInput(tilt = false) {
+        if (!this._viewReady || this._hidden || this._headSensor) return;
+        let sensor;
+        const fallback = () => {
+            if (sensor && this._headSensor !== sensor) return;
+            this._stopHeadInput();
+            if (!tilt) this._startHeadInput(true);
+        };
+        try {
+            sensor = tilt ? new Accelerometer({ frequency: 30 }) : new AbsoluteOrientationSensor({ frequency: 30 });
+            this._headSensor = sensor;
+            // 首次瞄准可以落在任一宫，即使先由镜腿选过同一个宫。
+            let state = tilt ? createTiltState() : createCursorState({ branch: -1 });
+            sensor.addEventListener('error', fallback);
+            sensor.addEventListener('reading', () => {
+                if (this._headSensor !== sensor) return;
+                const result = tilt
+                    ? updateTilt(state, sensor)
+                    : updateCursor(state, Array.from(sensor.quaternion || []));
+                state = result.state;
+                if (tilt ? state.rest : state.baseline) clearTimeout(this._firstFrameTimer);
+                if (!result.changed || !this.data.ready || this.data.screen !== SCREEN.BOARD) return;
+                if (tilt) this._stepPalace(result.direction);
+                else this._select(result.branch);
+            });
+            this._firstFrameTimer = setTimeout(fallback, 1500);
+            sensor.start();
+        } catch (err) {
+            fallback();
+        }
+    },
 
     /**
      * 沿盘面外圈走一宫。
      *
      * 十二宫按「巳午未申酉戌亥子丑寅卯辰」排布（见 `lib/chart-layout.js`），
-     * `stepRing(branch, ±1)` 就是相邻宫 —— 与抬头低头的方向一致。
+     * `stepRing(branch, ±1)` 就是相邻宫；运限层可用时，辰 ↔ 巳 之间多一站中宫。
      *
      * @param {number} delta -1 上一宫 / +1 下一宫
      */
     _stepPalace(delta) {
-        this._select(stepRing(this.data.selectedBranch, delta));
+        const first = RING_ORDER[0];
+        const last = RING_ORDER[RING_ORDER.length - 1];
+        const current = this.data.selectedBranch;
+        if (this.data.centerFocus) {
+            this._select(delta > 0 ? first : last, true);
+            return;
+        }
+        /** 运限层可用时，焦点环在「辰 ↔ 巳」之间多一站：中宫（切运限层） */
+        const wraps = (delta > 0 && current === last) || (delta < 0 && current === first);
+        if (wraps && this._layersReady) {
+            this._focusCenter();
+            return;
+        }
+        this._select(stepRing(current, delta));
     },
 
-    _select(branch) {
-        if (branch === this.data.selectedBranch) return;
+    /**
+     * 焦点移到中宫 —— 单击就切换运限层。
+     */
+    _focusCenter() {
+        this.setData({
+            centerFocus: true,
+            cells: markActive(this.data.cells, -1)
+        });
+        speak('中宫，单击切换运限');
+        this._syncChat();
+    },
+
+    /**
+     * @param {number} branch
+     * @param {boolean} [force] 焦点从中宫回来时，即使是同一宫也要重画
+     */
+    _select(branch, force) {
+        if (branch === this.data.selectedBranch && !force && !this.data.centerFocus) return;
         const cells = markActive(this.data.cells, branch);
         const cell = cellAt(cells, branch);
         this.setData({
             cells,
+            centerFocus: false,
             selectedBranch: branch,
-            selectedName: cell ? cell.name : ''
+            selectedName: cell ? cell.name : '',
+            layerRole: this.data.layerKey !== 'natal' && cell ? (cell.fortuneShort || '') : ''
         });
         /**
          * 滑动 / 转头选宫要有声音反馈：眼镜上用户不一定盯着屏，
@@ -1787,7 +1665,7 @@ export default {
      * ================================================================ */
 
     /**
-     * 打开生辰录入页 —— **盘面页双击**（换生辰）的入口。
+     * 打开生辰录入页（排盘失败时的重录入口；平时换生辰走对话页开口说）。
      */
     _openInput() {
         /** 新一次录入，作废旧识别的迟到结果，停掉可能还在念的播报 */
@@ -1843,9 +1721,10 @@ export default {
                 hintLine: this._hintFor(SCREEN.BOARD)
             });
             this._syncChat();
-            return;
+            return true;
         }
-        this.finish();
+        /** 还没有盘：返回 = 退出智能体，交给宿主默认行为 */
+        return false;
     },
 
     async _startVoiceInput() {
@@ -1910,7 +1789,6 @@ export default {
             this.setData({ voiceHint: '已识别，正在排盘' });
             speak('已识别，正在排盘');
         }
-        this._birth = birth;
         this._chart(birth);
     }
 };
@@ -1930,12 +1808,12 @@ export default {
             <text class="minor">{{item.minorText}}</text>
         </view>
 
-        <view class="center">
+        <view class="center {{centerClass}}">
             <text class="focus-name">{{focusLine}}</text>
             <text class="focus-sub">{{focusSub}}</text>
             <view class="center-divider"></view>
             <text class="center-suggest">{{digestLead}}</text>
-            <text class="center-status">{{centerStatus}} · {{hintLine}}</text>
+            <text class="center-status">{{centerFoot}}</text>
         </view>
     </view>
 
@@ -1951,7 +1829,7 @@ export default {
 
             <view class="chat-empty" ink:if="{{chatEmpty}}">
                 <text class="chat-empty-title">{{chatEmptyTitle}}</text>
-                <text class="chat-empty-sub">单击镜腿开口问　双击直接问建议语</text>
+                <text class="chat-empty-sub">单击镜腿开口问　双击回盘面</text>
                 <text class="chat-empty-format">说生辰：1990年1月1日 早上 男</text>
                 <view class="chat-sug" ink:for="{{suggestions}}" ink:key="*this">
                     <text class="chat-sug-item">{{item}}</text>
@@ -1986,7 +1864,7 @@ export default {
 
         <view class="chat-foot">
             <view class="foot-row">
-                <text class="foot-suggest">双击问：{{suggestionText}}</text>
+                <text class="foot-suggest">{{hintLine}}</text>
                 <text class="foot-status" ink:if="{{footStatus}}">{{footStatus}}</text>
             </view>
             <view class="foot-note">
@@ -2032,9 +1910,10 @@ page {
  * 颜色必须自己有落点，不能指望继承。
  *
  * ⚠️ **只有一个色相**（绿），层次只能靠三样东西拉开：
- *   · 字重（只有 bold / normal 两档）
+ *   · 字重（500 / normal 两档；官方单色绿规范不用 700 做层级）
  *   · 透明度（100% / 62% / 38% 三档）
- *   · 字号（全站只有 4 级：22 / 15 / 12 / 10）
+ *   · 字号（22 / 16 / 15 / 12；官方规范：次要文字不小于 12px）
+ * 焦点 = 2px 实线框 + 12% 绿底（官方：Strong focus 2px，Selected surface tint 12%）。
  * 三档亮度用的是同一支绿的三个既有色值，**不新增任何颜色**：
  *   100% = #40FF5E（主色）／62% = #269938（次要）／38% = #2f7a46（小字）／22% = #174526（细线）
  */
@@ -2045,7 +1924,6 @@ page {
     overflow: hidden;
     background-color: #000000;
     color: #40FF5E;
-    font-family: monospace;
 }
 
 /* ------------------------------------------------------------------ *
@@ -2080,7 +1958,7 @@ page {
 .palace-name {
     font-size: 15px;
     line-height: 17px;
-    font-weight: bold;
+    font-weight: 500;
 }
 
 /*
@@ -2090,7 +1968,7 @@ page {
  * 也不能让 120px 宽的格子溢出。
  */
 .fortune-name {
-    font-size: 10px;
+    font-size: 12px;
     line-height: 17px;
     color: #2f7a46;
     margin-left: 2px;
@@ -2098,7 +1976,7 @@ page {
 
 /* 干支：右上角，10px + 38% */
 .gan-zhi {
-    font-size: 10px;
+    font-size: 12px;
     line-height: 17px;
     color: #2f7a46;
 }
@@ -2116,7 +1994,7 @@ page {
     display: block;
     font-size: 22px;
     line-height: 24px;
-    font-weight: bold;
+    font-weight: 500;
     color: #40FF5E;
     word-break: keep-all;
     max-height: 48px;
@@ -2140,8 +2018,15 @@ page {
  * 不加底色、不加阴影（圆角和阴影在绿屏上只会变成噪点）。
  */
 .cell.on {
-    border: 1px solid #40FF5E;
+    border: 2px solid #40FF5E;
+    background-color: #081f0b;
 }
+
+.center.on {
+    border: 2px solid #40FF5E;
+    background-color: #081f0b;
+}
+
 
 /* 十二宫网格：4×4 四四方阵，中宫留空（与 Web 端 GRID_POS 完全一致） */
 .p0 { left: 240px; top: 264px; }
@@ -2185,7 +2070,7 @@ page {
     display: block;
     font-size: 15px;
     line-height: 20px;
-    font-weight: bold;
+    font-weight: 500;
 }
 
 /* ② 层与标注合成一行 */
@@ -2214,13 +2099,13 @@ page {
 /*
  * ④ 状态 + 手势提示合成一行（10px + 38%）。
  *
- * 例：`端侧计算 · 滑动选宫　单击问这宫　双击切层`。
+ * 例：`端侧计算 · 滑动选宫　单击解读　双击退出`。
  * 手势提示与状态行合并 ⇒ 中宫只占一行，不再是三行提示。
  */
 .center-status {
     display: block;
-    font-size: 10px;
-    line-height: 14px;
+    font-size: 12px;
+    line-height: 16px;
     color: #2f7a46;
 }
 
@@ -2240,7 +2125,6 @@ page {
     box-sizing: border-box;
     background-color: #000000;
     color: #40FF5E;
-    font-family: monospace;
     display: flex;
     flex-direction: column;
 }
@@ -2291,9 +2175,9 @@ page {
  */
 .turn-q {
     display: block;
-    font-size: 22px;
-    line-height: 34px;
-    font-weight: bold;
+    font-size: 16px;
+    line-height: 24px;
+    font-weight: 500;
     color: #40FF5E;
     border-left: 1px solid #40FF5E;
     padding-left: 12px;
@@ -2305,7 +2189,7 @@ page {
     display: block;
     font-size: 15px;
     line-height: 22px;
-    font-weight: bold;
+    font-weight: 500;
     color: #40FF5E;
     margin-top: 12px;
     margin-bottom: 4px;
@@ -2314,8 +2198,8 @@ page {
 /* 正文段：22px 常规，行高 1.55，段间 12px */
 .turn-p {
     display: block;
-    font-size: 22px;
-    line-height: 34px;
+    font-size: 16px;
+    line-height: 24px;
     color: #40FF5E;
     margin-bottom: 12px;
 }
@@ -2323,8 +2207,8 @@ page {
 /* 列表项（推导条目）：缩进 12px */
 .turn-li {
     display: block;
-    font-size: 22px;
-    line-height: 34px;
+    font-size: 16px;
+    line-height: 24px;
     color: #40FF5E;
     padding-left: 12px;
     margin-bottom: 4px;
@@ -2338,7 +2222,7 @@ page {
 /* 失败：单色屏没有红色，靠**字重**说事 */
 .turn-p.failed {
     color: #40FF5E;
-    font-weight: bold;
+    font-weight: 500;
 }
 
 .chat-empty {
@@ -2349,7 +2233,7 @@ page {
     display: block;
     font-size: 22px;
     line-height: 30px;
-    font-weight: bold;
+    font-weight: 500;
 }
 
 .chat-empty-sub {
@@ -2384,7 +2268,7 @@ page {
 /*
  * 「怎么问」入口区（只在**有键盘的宿主**上出现：模拟器 / 电脑）。
  *
- * 眼镜上没有键盘 ⇒ 这里只有固定底条那一行「双击问：X」。
+ * 眼镜上没有键盘 ⇒ 这里只有固定底条那一行手势提示。
  *
  * 布局：`.chat-scroll` 是 `flex: 1` ⇒ 这一区自动占高度、正文区自动让位，
  * 不用手算像素（记忆教训：写了宽度不等于渲染出来是那个宽度）。
@@ -2400,7 +2284,7 @@ page {
     margin-bottom: 4px;
 }
 
-/* 建议语 chip：纯问题文本（不带「双击问：」前缀），方形描边、无圆角 */
+/* 建议语 chip：纯问题文本，方形描边、无圆角 */
 .chat-chip {
     flex: 1;
     margin-right: 6px;
@@ -2441,7 +2325,7 @@ page {
     display: block;
     font-size: 15px;
     line-height: 20px;
-    font-weight: bold;
+    font-weight: 500;
 }
 
 .chat-panel-cur {
@@ -2472,7 +2356,7 @@ page {
  * ================= 固定底条 =================
  *
  * 两行：
- *   第 1 行  左：建议语「双击问：X」（12 / 100%）  右：状态「端侧计算」（10 / 38%）
+ *   第 1 行  左：当前屏手势提示（12 / 100%）  右：状态「端侧计算」（12 / 38%）
  *   第 2 行  10 / 38%：免责 + 引文标注 + 命盘库张数，**并成一条小字**
  *
  * ⚠️ 免责声明（合规要求：眼镜上能看到）放在**滚动区之外**：
@@ -2500,8 +2384,8 @@ page {
 
 .foot-status {
     margin-left: 8px;
-    font-size: 10px;
-    line-height: 14px;
+    font-size: 12px;
+    line-height: 16px;
     color: #2f7a46;
 }
 
@@ -2514,8 +2398,8 @@ page {
 
 .foot-note-text {
     flex: 1;
-    font-size: 10px;
-    line-height: 14px;
+    font-size: 12px;
+    line-height: 16px;
     color: #2f7a46;
 }
 
@@ -2525,8 +2409,8 @@ page {
 }
 
 .foot-lib-text {
-    font-size: 10px;
-    line-height: 14px;
+    font-size: 12px;
+    line-height: 16px;
     color: #2f7a46;
 }
 
@@ -2541,7 +2425,6 @@ page {
     padding: 16px;
     background-color: #000000;
     color: #40FF5E;
-    font-family: monospace;
     display: flex;
     flex-direction: column;
 }
@@ -2549,7 +2432,7 @@ page {
 .overlay-title {
     font-size: 22px;
     line-height: 30px;
-    font-weight: bold;
+    font-weight: 500;
     margin-bottom: 12px;
 }
 
@@ -2562,7 +2445,7 @@ page {
 .overlay-body.strong {
     font-size: 15px;
     line-height: 22px;
-    font-weight: bold;
+    font-weight: 500;
 }
 
 /* 格式提示：12px + 38% */
@@ -2576,7 +2459,7 @@ page {
 .overlay-body.error {
     font-size: 15px;
     line-height: 22px;
-    font-weight: bold;
+    font-weight: 500;
     color: #40FF5E;
 }
 
@@ -2584,8 +2467,8 @@ page {
     position: absolute;
     left: 16px;
     bottom: 12px;
-    font-size: 10px;
-    line-height: 14px;
+    font-size: 12px;
+    line-height: 16px;
     color: #2f7a46;
 }
 </style>

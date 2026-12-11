@@ -379,7 +379,11 @@ const VOICE_SCENARIOS = [
 /** 在沙箱里放一份 voice-input.js + wx 宿主桩，返回可 import 的路径 */
 function prepareVoiceSandbox(srcPath, dir) {
   mkdirSync(path.join(dir, 'node_modules/wx'), { recursive: true });
+  writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ type: 'module' }));
   copyFileSync(srcPath, path.join(dir, 'voice-input.js'));
+  // 旧包直接导入 wx，新版语音模块通过同一份包里的 wx-host.js 导入。
+  const hostPath = path.join(path.dirname(srcPath), 'wx-host.js');
+  if (existsSync(hostPath)) copyFileSync(hostPath, path.join(dir, 'wx-host.js'));
   writeFileSync(
     path.join(dir, 'node_modules/wx/package.json'),
     JSON.stringify({ name: 'wx', version: '0.0.0', type: 'module', main: 'index.mjs' }),

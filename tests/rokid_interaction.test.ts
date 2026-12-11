@@ -15,6 +15,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,6 +30,9 @@ const PAGE_FILE = path.join(REPO_ROOT, 'apps/rokid-agent/pages/index/index.ink')
 const page = readFileSync(PAGE_FILE, 'utf8');
 
 export const suite: SuiteFn = async (t: Tester) => {
+    await t.test('页面头动选宫、镜腿并用、无首帧降级与退出清理', () => {
+        execFileSync(process.execPath, [path.join(REPO_ROOT, 'apps/rokid-agent/scripts/simulate-interaction-chain.mjs'), '--head-input']);
+    });
     /* -------------------------------------------------------------- *
      * 宿主能力探测：能不能打字
      * -------------------------------------------------------------- */
@@ -145,22 +149,13 @@ export const suite: SuiteFn = async (t: Tester) => {
         );
     });
 
-    await t.test('眼镜端的下一步提示是固定底条那一行「双击问：…」，不是输入框', () => {
+    await t.test('眼镜端的下一步提示是固定底条那一行（当前屏的手势提示），不是输入框', () => {
         /**
-         * ⚠️ 2026-11-15 UI 改版（`apps/rokid-agent/UI-REDESIGN.md`）：
-         * 旧的 `.chat-ask-single` 独立块（「双击镜腿问这一句：X」）删掉了 ——
-         * 同一句建议语渲染两处（正文末尾 + 独立块）正是「来回反复」的来源。
-         * 现在眼镜端与模拟器共用**固定底条那一行**「双击问：X」。
+         * 2026-12：双击统一为 Rokid 的「返回」，不再是「问建议语」。
+         * 底条显示当前屏能做的三件事（hintLine），建议语只在空态里作为「可以这样问」展示。
          */
-        assert.ok(
-            page.includes('双击问：{{suggestionText}}'),
-            '眼镜端没有可执行的下一步提示 —— 用户会不知道该干什么'
-        );
-        assert.equal(
-            page.includes('双击镜腿问这一句'),
-            false,
-            '旧的「双击镜腿问这一句」独立块应该删掉 —— 建议语只留固定底条一处'
-        );
+        assert.ok(page.includes('<text class="foot-suggest">{{hintLine}}</text>'), '底条应显示当前屏的手势提示');
+        assert.equal(page.includes('双击问：'), false, '「双击问」口径已废弃：双击 = 返回');
     });
 
     /* -------------------------------------------------------------- *
@@ -225,7 +220,8 @@ export const suite: SuiteFn = async (t: Tester) => {
 
     await t.test('命盘库：切盘必须走 _chart（它会清会话流与解读缓存）', () => {
         assert.ok(
-            page.includes('await this._chart(this._birth);'),
+            page.slice(page.indexOf('async onProfilePick()'), page.indexOf('async _askSuggestionAt('))
+                .includes('await this._chart(birth);'),
             '切盘没有走 _chart —— 旧盘的解读缓存与会话流会留在屏上'
         );
     });

@@ -37,6 +37,18 @@ export const DEMO_BIRTH = Object.freeze({
     hourEstimated: false,
 });
 
+/** 校验原始公历日期，防止晚子时的日期进位把非法输入归一化。 */
+export function isValidBirthDate(year, month, day) {
+    if (!Number.isInteger(year) || year < 1900 || year > 2100) return false;
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return date.getUTCFullYear() === year && date.getUTCMonth() + 1 === month && date.getUTCDate() === day;
+}
+
+function queryInteger(value) {
+    if (typeof value === 'number') return value;
+    return typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value.trim()) : NaN;
+}
+
 /**
  * 从对话流入参里取出生参数。
  *
@@ -45,16 +57,14 @@ export const DEMO_BIRTH = Object.freeze({
  */
 export function birthFromQuery(query) {
     const q = query || {};
-    const year = Number(q.year);
-    const month = Number(q.month);
-    const day = Number(q.day);
-    const hour = Number(q.hour);
+    const year = queryInteger(q.year);
+    const month = queryInteger(q.month);
+    const day = queryInteger(q.day);
+    const hour = queryInteger(q.hour);
     const gender = q.gender === 'female' ? 'female' : q.gender === 'male' ? 'male' : null;
 
     if (
-        Number.isInteger(year) && year >= 1900 && year <= 2100 &&
-        Number.isInteger(month) && month >= 1 && month <= 12 &&
-        Number.isInteger(day) && day >= 1 && day <= 31 &&
+        isValidBirthDate(year, month, day) &&
         Number.isInteger(hour) && hour >= 0 && hour <= 11 &&
         gender
     ) {
@@ -66,7 +76,7 @@ export function birthFromQuery(query) {
             gender,
             name: q.name || '',
             /** 入参也可以带"时辰是估的"标记（如对话流已解析过一次） */
-            hourEstimated: q.hourEstimated === true,
+            hourEstimated: q.hourEstimated === true || q.hourEstimated === 'true',
         };
     }
 
@@ -88,10 +98,8 @@ export function resolveInitialBirth(query, saved) {
 
     if (
         saved &&
-        Number.isInteger(saved.year) &&
-        Number.isInteger(saved.month) &&
-        Number.isInteger(saved.day) &&
-        Number.isInteger(saved.hour) &&
+        isValidBirthDate(saved.year, saved.month, saved.day) &&
+        Number.isInteger(saved.hour) && saved.hour >= 0 && saved.hour <= 11 &&
         (saved.gender === 'male' || saved.gender === 'female')
     ) {
         // 存档里带过"时辰是估的"，读回来也要继续标 —— 否则下次启动用户

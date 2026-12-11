@@ -3,7 +3,8 @@
         "pages/index/index"
     ],
     "permissions": [
-        "INTERNET"
+        "INTERNET",
+        "RECORD_AUDIO"
     ],
     "window": {
         "navigationBarTitleText": "紫微星盘",

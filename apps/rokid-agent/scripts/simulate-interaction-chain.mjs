@@ -90,6 +90,7 @@ async function loadPageModule() {
         listenOnce: 'const listenOnce = __say;',
         listenContinuous: 'const listenContinuous = __say;',
         cancelListen: 'const cancelListen = () => {};',
+        canListen: 'const canListen = () => globalThis.__canListen !== false;',
         withTimeout: 'const withTimeout = async (p) => p;',
         VOICE_HARD_TIMEOUT: 'const VOICE_HARD_TIMEOUT = 14000;'
     };
@@ -135,10 +136,14 @@ function makePage(def) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** 宿主派发一次物理按键（keydown + keyup） */
+/** 宿主派发一次物理按键（keydown + keyup）；返回 keyup 是否被页面接管（preventDefault） */
+let lastPrevented = false;
 function tap(page, code) {
     page.onKeyDown({ code, preventDefault() {} });
-    page.onKeyUp({ code, preventDefault() {} });
+    let prevented = false;
+    page.onKeyUp({ code, preventDefault() { prevented = true; } });
+    lastPrevented = prevented;
+    return prevented;
 }
 
 /**
@@ -164,14 +169,25 @@ async function singleTap(page) {
     await sleep(60);
 }
 
-/** 真机双击：GlobalHook ×2（约 120ms 间隔）→ 补发 Backspace */
+/** 真机双击：GlobalHook ×2（约 240ms 间隔）→ 补发 Backspace（= 返回）；返回是否被页面接管 */
 async function doubleTap(page) {
     tap(page, 'GlobalHook');
-    await sleep(120);
+    await sleep(240);
     tap(page, 'GlobalHook');
     await sleep(120);
-    tap(page, 'Backspace');
+    const prevented = tap(page, 'Backspace');
     await sleep(60);
+    return prevented;
+}
+
+/** 真机慢滑：GlobalHook 之后 320ms 方向键才到（旧契约在这里会误触确认） */
+async function slowSwipe(page) {
+    tap(page, 'GlobalHook');
+    await sleep(320);
+    tap(page, 'ArrowLeft');
+    tap(page, 'ArrowLeft');
+    tap(page, 'ArrowUp');
+    await sleep(700);
 }
 
 async function waitFor(pred, timeoutMs = 8000) {
@@ -204,6 +220,69 @@ globalThis.__stubSpeech = '';
 const mod = await loadPageModule();
 const page = makePage(mod.default);
 
+async function checkHeadInput() {
+    class FakeSensor extends EventTarget {
+        start() {}
+        stop() { this.stopped = true; }
+        sample(fields) {
+            Object.assign(this, fields);
+            this.dispatchEvent(new Event('reading'));
+        }
+    }
+    globalThis.AbsoluteOrientationSensor = class extends FakeSensor {};
+    globalThis.Accelerometer = class extends FakeSensor {};
+    const p = makePage(mod.default);
+    try {
+        p.onLoad({ year: 1990, month: 1, day: 1, hour: 0, gender: 'male' });
+        await waitFor(() => p.data.ready);
+        p._select(0);
+        p.onReady();
+        const orient = p._headSensor;
+        orient.sample({ quaternion: [0, 0, 0, 1] });
+        const yaw = -5.5 * Math.PI / 360;
+        const pitch = 12 * Math.PI / 360;
+        orient.sample({ quaternion: new Float32Array([
+            -Math.sin(yaw) * Math.sin(pitch), Math.cos(yaw) * Math.sin(pitch),
+            Math.sin(yaw) * Math.cos(pitch), Math.cos(yaw) * Math.cos(pitch)
+        ]) });
+        assert('相对头姿选中午宫', p.data.selectedBranch === 6);
+        tap(p, 'ArrowRight');
+        orient.sample({});
+        assert('头姿静止时，镜腿选中的下一宫保持高亮', p.data.selectedBranch === 7);
+        p.onHide();
+        p.onShow();
+        const silent = p._headSensor;
+        silent.sample({ quaternion: [0, 0, 0, 0] });
+        await waitFor(() => p._headSensor instanceof Accelerometer, 2200);
+        assert('方向传感器无有效首帧，停止旧通道并启用加速度计', silent.stopped && p._headSensor instanceof Accelerometer);
+        silent.dispatchEvent(new Event('error'));
+        const tilt = p._headSensor;
+        tilt.sample({ x: 0, y: 0, z: 1 });
+        tilt.sample({ x: 0, y: -0.5, z: 0.866 });
+        assert('加速度计倾斜可沿当前盘面巡宫', p.data.selectedBranch === 8);
+        p._goChat();
+        tilt.sample({ y: 0, z: 1 });
+        tilt.sample({ y: 0.5, z: 0.866 });
+        assert('对话页内头动保持盘面焦点', p.data.selectedBranch === 8);
+        p._goBoard();
+        tilt.dispatchEvent(new Event('error'));
+        tap(p, 'ArrowLeft');
+        assert('两个传感器均不可用时镜腿仍能选宫', tilt.stopped && !p._headSensor && p.data.selectedBranch === 7);
+        p.onHide();
+        p.onShow();
+        p.onUnload();
+        orient.dispatchEvent(new Event('error'));
+        assert('退出后旧传感器的事件不会重启采样', !p._headSensor);
+    } finally {
+        p.onUnload();
+        delete globalThis.Accelerometer;
+        delete globalThis.AbsoluteOrientationSensor;
+    }
+}
+
+await checkHeadInput();
+if (process.argv.includes('--head-input')) process.exit(failed ? 1 : 0);
+
 console.log('\n── 眼镜端交互链路模拟（对话版） ──');
 
 /* ---- 0. 首启出盘 ---- */
@@ -219,28 +298,31 @@ assert(
 );
 
 /* ---- 1. 滑动 = 选宫，一次只走一档 ---- */
+page._select(0); // 从子宫开始，避开「辰 ↔ 巳」那一站中宫
+await sleep(300);
 const b0 = page.data.selectedBranch;
 await swipe(page, 'ArrowRight', 'ArrowDown');
 const b1 = page.data.selectedBranch;
-assert('真机前滑（Right+Down）只走一档', b1 === (b0 + 1) % 12, `${b0} → ${b1}`);
+assert('真机前滑（Right+Down）只走一档', b1 === 1, `${b0} → ${b1}`);
 assert('前滑没有同时切层', page.data.layerKey === 'natal', `layerKey=${page.data.layerKey}`);
 assert('前滑没有跳去别的屏', page.data.screen === 'board', `screen=${page.data.screen}`);
+assert('方向键的 keyup 被页面接管（宿主不再滚根视图）', lastPrevented === true);
 
+await sleep(300);
 await swipe(page, 'ArrowLeft', 'ArrowUp');
-assert('真机后滑（Left+Up）只走一档', page.data.selectedBranch === b0, `→ ${page.data.selectedBranch}`);
+assert('真机后滑（Left+Up）只走一档', page.data.selectedBranch === 0, `→ ${page.data.selectedBranch}`);
 
 /* ---- 2. 模拟器滑动（只有一个方向键）也要走一档 ---- */
-await sleep(250); // 抖动窗口（150ms）内同键连按会被当回声，这里先拉开
-const b3 = page.data.selectedBranch;
-tap(page, 'GlobalHook');
+await sleep(300);
+tap(page, 'ArrowDown');
 await sleep(30);
-tap(page, 'ArrowUp');
-await sleep(30);
-assert(
-    '模拟器滑动（单个方向键）只走一档',
-    page.data.selectedBranch === (b3 - 1 + 12) % 12,
-    `${b3} → ${page.data.selectedBranch}`
-);
+assert('模拟器滑动（单个方向键）只走一档', page.data.selectedBranch === 1, `→ ${page.data.selectedBranch}`);
+
+/* ---- 2b. 方向键晚到（320ms）+ 三连键：不得误触确认，只走一档 ---- */
+await sleep(300);
+await slowSwipe(page);
+assert('慢滑没有误触确认（仍在盘面页）', page.data.screen === 'board', `screen=${page.data.screen}`);
+assert('慢滑三连键（Left+Left+Up）只走一档', page.data.selectedBranch === 0, `→ ${page.data.selectedBranch}`);
 
 /* ---- 3. 中宫焦点行跟着选宫走 ---- */
 assert(
@@ -249,21 +331,30 @@ assert(
     `focusLine=${page.data.focusLine} selected=${page.data.selectedName}`
 );
 
-/* ---- 4. 双击 = 切时间层（盘面页） ---- */
-await sleep(400);
-await doubleTap(page);
-assert('盘面页双击切了时间层', page.data.layerKey !== 'natal', `layerKey=${page.data.layerKey}`);
-assert('盘面页双击没有跳去对话页', page.data.screen === 'board', `screen=${page.data.screen}`);
-await doubleTap(page);
-assert('盘面页双击可以继续切层', page.data.layerKey !== 'natal', `layerKey=${page.data.layerKey}`);
-await sleep(1200); // 等切层的语音播报结束
+/* ---- 4. 运限层：辰 → 中宫 → 巳，焦点停在中宫时单击切层 ---- */
+page._select(4); // 辰
+await sleep(300);
+await swipe(page, 'ArrowRight', 'ArrowDown');
+assert('辰宫再往前滑，焦点停到中宫', page.data.centerFocus === true, `centerFocus=${page.data.centerFocus}`);
+assert('中宫焦点时没有宫被高亮', !page.data.cells.some((c) => c.activeClass === 'on'));
+assert('中宫焦点有提示', page.data.focusLine === '切换运限层', `focusLine=${page.data.focusLine}`);
+await singleTap(page);
+assert('中宫单击切了时间层', page.data.layerKey !== 'natal', `layerKey=${page.data.layerKey}`);
+assert('中宫单击没有跳去对话页', page.data.screen === 'board', `screen=${page.data.screen}`);
+await sleep(1100);
+await singleTap(page);
+assert('中宫再单击继续切层', page.data.layerKey !== 'natal', `layerKey=${page.data.layerKey}`);
+await sleep(300);
+await swipe(page, 'ArrowRight', 'ArrowDown');
+assert('离开中宫继续往前 = 巳宫', page.data.centerFocus === false && page.data.selectedBranch === 5, `branch=${page.data.selectedBranch}`);
 
-/* ---- 5. 返回键 = 退出应用（盘面页） ---- */
-await sleep(250);
-tap(page, 'Backspace');
-await sleep(50);
-assert('盘面页返回键退出应用', page._finished === true, '_finished 未置位');
-/** 退出后重开一个页面实例继续测（finish 之后状态不该再被测） */
+/* ---- 5. 双击（Backspace）= 返回：盘面页交给宿主默认行为退出 ---- */
+await sleep(400);
+const layerBefore = page.data.layerKey;
+const prevented = await doubleTap(page);
+assert('盘面页双击不接管 Backspace（宿主默认 = 退出智能体）', prevented === false, `prevented=${prevented}`);
+assert('盘面页双击没有切层', page.data.layerKey === layerBefore, `layerKey=${page.data.layerKey}`);
+/** 退出后重开一个页面实例继续测 */
 const page2 = makePage(mod.default);
 await page2.onLoad({ year: 1990, month: 1, day: 1, hour: 0, gender: 'male' });
 await waitFor(() => page2.data.ready);
@@ -300,26 +391,57 @@ assert(
 assert('中宫摘要有最近一问', !!page2.data.digestQuestion, `digest=${page2.data.digestQuestion}`);
 assert('中宫摘要有最近一答', !!page2.data.digestAnswer, `digest=${page2.data.digestAnswer}`);
 
-/* ---- 8. 对话页：返回回盘面（不退出应用） ---- */
+/* ---- 8. 对话页：双击 = 返回盘面（不退出应用） ---- */
 await sleep(300);
-tap(page2, 'Backspace');
-await sleep(50);
-assert('对话页返回键回盘面', page2.data.screen === 'board', `screen=${page2.data.screen}`);
-assert('对话页返回键没有退出应用', !page2._finished, '_finished 被置位');
+const prevented2 = await doubleTap(page2);
+assert('对话页双击回盘面', page2.data.screen === 'board', `screen=${page2.data.screen}`);
+assert('对话页双击被页面接管（不会把应用一起退掉）', prevented2 === true, `prevented=${prevented2}`);
 assert('回盘面后摘要还在（对话面常驻）', !!page2.data.digestQuestion, `digest=${page2.data.digestQuestion}`);
 
-/* ---- 9. 对话页：双击 = 问建议语（不依赖语音识别的兜底路径） ---- */
+/* ---- 9. 宿主没有语音识别（模拟器）：对话页单击问建议语 ---- */
 await singleTap(page2);
 await waitFor(() => page2.data.screen === 'chat');
+await waitFor(() => (page2.data.chatTurns || []).every((t) => !t.pending));
 await sleep(400);
+globalThis.__canListen = false;
 const turnsBefore = page2.data.chatTurns.length;
-await doubleTap(page2);
+await singleTap(page2);
 const asked = await waitFor(
     () => page2.data.chatTurns.length > turnsBefore && !page2.data.chatTurns[page2.data.chatTurns.length - 1].pending
 );
-assert('对话页双击用建议语发问', asked, JSON.stringify(page2.data.chatTurns));
-const lastTurn = page2.data.chatTurns[page2.data.chatTurns.length - 1] || {};
-assert('建议语那一轮标记为「推演」', lastTurn.sourceLabel === '推演', `sourceLabel=${lastTurn.sourceLabel}`);
+assert('没有语音识别时，单击用建议语发问', asked, JSON.stringify(page2.data.chatTurns));
+globalThis.__canListen = true;
+
+/* ---- 9b. 失败的一轮：单击 = 重试 ---- */
+globalThis.__stubAsk = async () => { throw new Error('boom'); };
+globalThis.__canListen = false;
+await sleep(400);
+await singleTap(page2);
+const failedSeen = await waitFor(() => (page2.data.chatTurns || []).some((t) => t.failed));
+assert('追问失败的一轮标记为失败', failedSeen, JSON.stringify(page2.data.chatTurns));
+const failedQ = (page2.data.chatTurns.find((t) => t.failed) || {}).q;
+globalThis.__stubAsk = async (birth, question) => ({ answer: `重试成功：${question}`, cited: [], verification: '', model: 'test-model' });
+await sleep(400);
+await singleTap(page2);
+const retried = await waitFor(() => !(page2.data.chatTurns || []).some((t) => t.failed) &&
+    (page2.data.chatTurns || []).some((t) => t.q === failedQ && !t.pending));
+assert('失败后单击 = 重试同一个问题（不是开口说话）', retried, JSON.stringify(page2.data.chatTurns));
+globalThis.__canListen = true;
+globalThis.__stubAsk = async (birth, question) => ({
+    answer: `这是模型回答：${question}`,
+    cited: [],
+    verification: '',
+    model: 'test-model',
+    citationModeLabel: '引文正常'
+});
+
+/* ---- 9c. 对话页滚动有上限：滑过头之后往回一滑就动 ---- */
+await sleep(300);
+for (let i = 0; i < 30; i += 1) { tap(page2, 'ArrowDown'); await sleep(300); }
+const maxTop = page2.data.chatScrollTop;
+tap(page2, 'ArrowUp');
+await sleep(50);
+assert('滑到底再往回一滑就动', maxTop === 0 || page2.data.chatScrollTop < maxTop, `max=${maxTop} now=${page2.data.chatScrollTop}`);
 
 /* ---- 10. 对话页：单击 = 开口说话 ---- */
 globalThis.__stubSpeech = '我今年事业上要注意什么';
@@ -347,10 +469,8 @@ assert('换盘后中宫摘要清空', !page2.data.digestQuestion, `digest=${page
 
 /* ---- 12. 关闭对话页后，迟到的回答不得落地 ---- */
 globalThis.__stubSpeech = '这个问题要等很久';
-globalThis.__stubAsk = async () => {
-    await sleep(400);
-    return { answer: '这是一条迟到的回答', cited: [], verification: '', model: 'test-model' };
-};
+let finishAsk;
+globalThis.__stubAsk = () => new Promise((resolve) => { finishAsk = resolve; });
 /** 进对话页（盘面页单击 = 问这一宫，先落一轮解读） */
 await singleTap(page2);
 await waitFor(() => page2.data.screen === 'chat');
@@ -362,10 +482,12 @@ assert('等待中的那一轮是 pending', sawPending, JSON.stringify(page2.data
 const seqBefore = page2._askSeq;
 /** 立刻回盘面（作废代际），再让回答回来 */
 tap(page2, 'Backspace');
-await sleep(700);
+finishAsk({ answer: '这是一条迟到的回答' });
+await sleep(0);
 assert(
     '关掉对话页后迟到的回答没有落地',
-    !page2.data.chatTurns.some((t) => t.answer === '这是一条迟到的回答'),
+    !page2.data.chatTurns.some((t) => t.a === '这是一条迟到的回答' || t.pending) &&
+        !page2._askTurns.some((t) => t.answer === '这是一条迟到的回答'),
     JSON.stringify(page2.data.chatTurns)
 );
 assert('关掉对话页后代际令牌递增', page2._askSeq > seqBefore, `seq=${page2._askSeq}`);
@@ -383,6 +505,10 @@ await page3.onLoad({});
 const ready3 = await waitFor(() => page3.data.ready);
 assert('无生辰时出示例盘', ready3 && page3.data.cells.length === 12, `ready=${page3.data.ready}`);
 assert('示例盘有标注', !!page3.data.demoLabel, `demoLabel=${page3.data.demoLabel}`);
+globalThis.__stubSpeech = '我今年事业怎么样';
+await page3._askPalace();
+assert('示例盘上直接提问会引导录入生辰', page3.data.screen === 'input' && !page3._turns.length);
+page3._closeInput();
 await sleep(300);
 globalThis.__stubSpeech = '1990年1月1日 早上 男';
 await singleTap(page3);
@@ -393,6 +519,21 @@ assert(
     (page3.data.chatTurns || []).length === 0,
     `turns=${(page3.data.chatTurns || []).length}`
 );
+
+let finishReading;
+globalThis.__stubReading = new Promise((resolve) => { finishReading = resolve; });
+const oldReading = page3._askPalace();
+globalThis.__stubAsk = () => new Promise((resolve) => { finishAsk = resolve; });
+const oldAsk = page3._submitAsk('上一张盘的问题');
+await page3._chart({ ...page3._birth, year: 1988 });
+finishAsk({ answer: '上一张盘的回答' });
+finishReading({ status: 'ok', dimensions: [{ key: 'overview', text: '上一张盘的原文' }], citationModeLabel: '旧标注' });
+await Promise.all([oldReading, oldAsk]);
+assert('换盘后旧解读不能写入新盘的缓存和引文标注', page3._readingCache === null && !page3._citationLabel);
+assert('换盘后只保留新盘的对话上下文', !page3._turns.length && !page3._askTurns.length);
+globalThis.__stubReading = { status: 'not-covered', message: '数据集尚未收录这个年份。' };
+await page3._askPalace();
+assert('未收录时展示服务端说明', page3.data.chatTurns[0]?.a === globalThis.__stubReading.message && !page3.data.chatTurns[0]?.failed);
 
 console.log(`\n通过 ${passed} / 失败 ${failed}`);
 process.exit(failed ? 1 : 0);

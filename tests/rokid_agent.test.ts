@@ -1202,6 +1202,15 @@ export const suite = async (t: Tester): Promise<void> => {
       );
     });
 
+    await t.test('晚子时进位前校验日期，进位后仍须在支持年份内', () => {
+      for (const date of ['2023年2月29日', '2024年4月31日', '2100年12月31日']) {
+        assert.equal(parser.parseBirthFromSpeech(date + '23点 男'), null);
+      }
+      assert.deepEqual(birthFields(parser.parseBirthFromSpeech('2024年2月29日23点 男')), {
+        year: 2024, month: 3, day: 1, hour: 0, gender: 'male',
+      });
+    });
+
     await t.test('缺时辰 → 落午时并标记为估算（不再是死路）', () => {
       // 旧行为是 return null（"缺时辰时不该猜一个时辰，应返回 null 让用户补"）。
       // 但眼镜上没有键盘，用户**补不了**「子时」这种术语，也没有第二个机会 ——
@@ -1492,22 +1501,16 @@ export const suite = async (t: Tester): Promise<void> => {
 
     await t.test('界面文案与真机契约一致（滑动 / 单击 / 双击 都接得上）', () => {
       /**
-       * 这条断言**方向变了**。
-       *
-       * 之前断言「界面不该出现单击/双击」，依据是「工程里没有任何 tap / dblclick 处理」。
-       * 现在单击与双击**都有实现了**：
-       *   · 单击 = `GlobalHook` → 补发 `Enter` ⇒ ACTION.CONFIRM
-       *   · 双击 = `GlobalHook`×2 → 补发 `Backspace` ⇒ ACTION.DOUBLE
-       * 所以现在的契约是：**文案说的手势必须真的接得上**。
+       * 2026-12 按官方 AIUI 事件文档重做：单击 = Enter = 确认，双击 = Backspace = 返回。
+       * 切运限层改成「焦点停在中宫时单击」，双击不再承担任何业务动作。
        */
       assert.ok(ink.includes('单击'), '界面应写明单击的用法');
-      assert.ok(ink.includes('双击'), '界面应写明双击的用法');
+      assert.ok(ink.includes('双击返回') || ink.includes('双击退出'), '界面应写明双击 = 返回');
       assert.ok(ink.includes('ACTION.CONFIRM'), '单击必须在页面里真的被分发');
-      assert.ok(ink.includes('ACTION.DOUBLE'), '双击必须在页面里真的被分发');
-      assert.ok(ink.includes('返回键'), '界面应写明返回键的用法');
-      // 旧文案已经作废：真机上下键只是滑动的配对键，不是独立手势
-      for (const stale of ['确认键听解读', '上下键翻页', '上下键选问题', '确认键开始识别']) {
-        assert.ok(!ink.includes(stale), `界面不该再出现旧文案「${stale}」`);
+      assert.ok(ink.includes('ACTION.BACK'), '返回必须在页面里真的被分发');
+      assert.ok(!ink.includes('ACTION.DOUBLE'), '双击不再是独立业务动作（它就是 Rokid 的返回）');
+      for (const stale of ['确认键听解读', '上下键翻页', '上下键选问题', '确认键开始识别', '双击切层', '双击问建议语']) {
+        assert.ok(!ink.slice(ink.indexOf('<page>')).includes(stale), `界面不该再出现旧文案「${stale}」`);
       }
     });
 
@@ -1531,8 +1534,8 @@ export const suite = async (t: Tester): Promise<void> => {
       const hintHits = tpl.split('{{hintLine}}').length - 1;
       assert.equal(hintHits, 1, `{{hintLine}} 在模板里应只渲染一次，实际 ${hintHits} 处`);
       assert.ok(
-        tpl.includes('{{centerStatus}} · {{hintLine}}'),
-        '中宫那一行应是「状态 · 手势提示」合成一行（不再是两条独立的提示行）'
+        tpl.includes('{{centerFoot}}'),
+        '中宫那一行应是「状态 · 手势提示」合成一行（centerFoot，不再是两条独立的提示行）'
       );
       assert.ok(
         !ink.includes('center-hint">单击'),
@@ -1583,33 +1586,26 @@ export const suite = async (t: Tester): Promise<void> => {
       );
     });
 
-    await t.test('时间层接线完整（双击切层 + 运限层渲染）', () => {
-      // 只写规范不写代码 = 装饰。这里盯住接线点真的在页面里。
+    await t.test('时间层接线完整（中宫单击切层 + 运限层渲染）', () => {
       for (const needle of [
         '_cycleLayer',
-        'ACTION.DOUBLE',
+        '_focusCenter',
+        'centerFocus',
         'buildTimeLayers',
         'fortuneShort',
         'layerTitle',
       ]) {
         assert.ok(ink.includes(needle), `index.ink 里应有「${needle}」的接线`);
       }
-      // 旧的「上下键切层」通道已删除 —— 真机上上下键只是滑动的配对键，
-      // 拿它切层等于一次滑动同时触发「切宫 + 切层」两个动作域。
       assert.ok(!ink.includes('_verticalIsLayer'), '不应再保留「上下键切层」的通道');
     });
 
     await t.test('盘面态方向键只做选宫（不兼做切层）', () => {
-      // 真机一次滑动发**一对**方向键（前滑 Right+Down，后滑 Left+Up），
-      // 上下键从来不是独立手势。旧映射「左右选宫、上下切层」在真机上等于
-      // 一次滑动同时触发两个动作域 —— 评审说的「arrow 滑动事件问题 / 焦点切换问题」。
       const dispatchIdx = ink.indexOf('_dispatchKey(action) {');
       assert.ok(dispatchIdx > 0, '应能找到 _dispatchKey');
-      const seg = ink.slice(dispatchIdx, dispatchIdx + 6000);
-      assert.ok(seg.includes('ACTION.LEFT || action === ACTION.UP'), '上下左右一律走选宫');
-      assert.ok(seg.includes('ACTION.RIGHT || action === ACTION.DOWN'), '上下左右一律走选宫');
-      assert.ok(seg.includes('_stepPalace'), '方向键应走 _stepPalace（沿外圈巡宫）');
-      assert.ok(seg.includes('ACTION.DOUBLE'), '切层应走双击，而不是方向键');
+      const seg = ink.slice(dispatchIdx, ink.indexOf('\n    },\n', dispatchIdx));
+      assert.ok(seg.includes('this._stepPalace(isForward(action) ? 1 : -1)'), '方向一律走选宫（沿外圈巡宫）');
+      assert.ok(seg.includes('if (this.data.centerFocus) this._cycleLayer(1);'), '切层 = 中宫焦点时单击');
     });
 
     await t.test('首启兜底接线完整（示例盘 + 重新说生辰入口）', () => {
@@ -1627,8 +1623,7 @@ export const suite = async (t: Tester): Promise<void> => {
       assert.ok(!ink.includes('_resolveBirth'), '出生参数解析应只有 lib/birth-source.js 一个来源');
     });
 
-    await t.test('镜腿输入接线完整（GlobalHook / 双向事件 / 统一入口）', () => {
-      // 这几条是真机交互失效的根，钉死它们不被悄悄改回去：
+    await t.test('镜腿输入接线完整（双向事件 / 统一入口）', () => {
       for (const needle of [
         'temple-input.js',
         'createInputRouter',
@@ -1638,38 +1633,36 @@ export const suite = async (t: Tester): Promise<void> => {
         'onKeyUp',
         '_feedKey',
         '_dispatchKey',
-        'ACTION.DOUBLE',
       ]) {
         assert.ok(ink.includes(needle), `index.ink 里应有「${needle}」的接线`);
       }
-      // 旧的「同 code 150ms 去抖」闸门已被镜腿输入契约取代
       assert.ok(!ink.includes('shouldAcceptKey'), '不应再直接调用 key-guard 的同码去抖');
       assert.ok(!ink.includes('_keyGuard'), '不应再保留 _keyGuard 状态');
     });
 
-    await t.test('所有分支之前就接管默认行为（preventDefault 必须在最前）', () => {
-      // 官方默认行为：Backspace 关应用 / 方向键滚根视图 / Enter 进导航模式。
-      // 只要漏掉一次，浮层态按返回键就会连应用一起退掉。
-      const upIdx = ink.indexOf('onKeyUp(event)');
-      assert.ok(upIdx > 0, '应能找到 onKeyUp');
-      const feedIdx = ink.indexOf('_feedKey(event,', upIdx);
-      assert.ok(feedIdx > upIdx, 'onKeyUp 应把事件交给统一入口');
-      const guardIdx = ink.indexOf('preventDefault', feedIdx);
-      assert.ok(guardIdx > feedIdx, 'preventDefault 应在统一入口里');
-      // 统一入口里，preventDefault 必须在归一化之后、分发之前
-      const normIdx = ink.indexOf('normalizeKey(event)', feedIdx);
-      assert.ok(normIdx > feedIdx && normIdx < guardIdx, '先归一化，再接管默认行为');
-      const dispatchIdx = ink.indexOf('_dispatchKey(emitted)', feedIdx);
-      assert.ok(dispatchIdx > guardIdx, '接管默认行为之后才分发动作');
+    await t.test('默认行为只在 keyup 接管，且盘面页的返回交给宿主（退出智能体）', () => {
+      /**
+       * 官方：宿主默认行为在 onKeyUp 之后执行，要接管就在 onKeyUp 里 preventDefault。
+       * 页面处理了的键必须接管；盘面页的 Backspace 不接管 ⇒ 宿主关闭智能体。
+       */
+      const feedIdx = ink.indexOf('_feedKey(event, phase) {');
+      assert.ok(feedIdx > 0, '应能找到统一入口 _feedKey');
+      const seg = ink.slice(feedIdx, ink.indexOf('\n    },\n', feedIdx));
+      assert.ok(seg.includes("phase === 'up' && handled"), '只在 keyup、且页面接管了这个键时才 preventDefault');
+      assert.ok(seg.indexOf('_dispatchKey(emitted)') < seg.indexOf('preventDefault()'), '先分发得到「接管与否」，再决定 preventDefault');
+      const dispatchIdx = ink.indexOf('_dispatchKey(action) {');
+      const dseg = ink.slice(dispatchIdx, ink.indexOf('\n    },\n', dispatchIdx));
+      assert.ok(/盘面页返回 = 退出智能体[^\n]*\n\s*return false;/.test(dseg), '盘面页返回应 return false（交给宿主）');
     });
 
     await t.test('录入浮层的返回键不退出应用（已有盘时回盘面）', () => {
-      assert.ok(ink.includes('_closeInput'), '应走 _closeInput 而不是直接 finish()');
+      assert.ok(ink.includes('_closeInput'), '应走 _closeInput');
       const closeIdx = ink.indexOf('_closeInput() {');
       assert.ok(closeIdx > 0, '应能找到 _closeInput');
-      const seg = ink.slice(closeIdx, closeIdx + 700);
+      const seg = ink.slice(closeIdx, ink.indexOf('\n    },\n', closeIdx));
       assert.ok(seg.includes('_chartJson'), '判据应是「有没有盘」（_chartJson）');
-      assert.ok(seg.includes('this.finish()'), '没有盘时才退出应用');
+      assert.ok(seg.includes('return true;') && seg.includes('return false;'), '有盘回盘面（接管），没盘交给宿主退出');
+      assert.ok(!ink.includes('this.finish()'), '退出走宿主默认行为，不再调用 this.finish()');
     });
 
     /* ---------------------------------------------------------------- *
@@ -1686,7 +1679,7 @@ export const suite = async (t: Tester): Promise<void> => {
     const style = ink.slice(ink.indexOf('<style>'), ink.indexOf('</style>'));
 
     await t.test('盘面页中宫不超过 5 行文字', () => {
-      const cStart = tpl.indexOf('<view class="center">');
+      const cStart = tpl.indexOf('<view class="center {{centerClass}}">');
       const cEnd = tpl.indexOf('<view class="chat"');
       assert.ok(cStart > 0 && cEnd > cStart, '模板里找不到中宫块');
       const center = tpl.slice(cStart, cEnd);
@@ -1718,26 +1711,22 @@ export const suite = async (t: Tester): Promise<void> => {
       );
     });
 
-    await t.test('「双击问：…」在对话页只出现一次', () => {
-      const hits = (tpl.match(/双击问：/g) || []).length;
-      assert.equal(hits, 1, `「双击问：」在模板里应只出现一次，实际 ${hits} 处`);
-      // 建议语 chip 只显示纯问题文本，不带「双击问：」前缀
+    await t.test('「双击问：…」口径已废弃（双击 = 返回）', () => {
+      assert.equal((tpl.match(/双击问：/g) || []).length, 0, '模板里不该再有「双击问：」');
       for (const key of ['sug0', 'sug1', 'sug2', 'sug3']) {
-        assert.ok(
-          tpl.includes(`{{${key}}}`),
-          `建议语 chip 应直接显示 ${key} 的纯问题文本`
-        );
+        assert.ok(tpl.includes(`{{${key}}}`), `建议语 chip 应直接显示 ${key} 的纯问题文本`);
       }
     });
 
-    await t.test('全站字号只有 4 级（22 / 15 / 12 / 10）', () => {
+    await t.test('字号符合官方单色绿规范（22 / 16 / 15 / 12，次要文字不小于 12px）', () => {
       const sizes = [
         ...new Set(
           (style.match(/font-size:\s*(\d+)px/g) || []).map((m) => Number(m.match(/(\d+)px/)![1]))
         ),
       ].sort((a, b) => a - b);
-      assert.deepEqual(sizes, [10, 12, 15, 22], `字号应只有 4 级，实际 ${sizes.join('/')}`);
-      // 圆角 / 阴影 / 渐变在单色绿屏上只会变噪点
+      assert.deepEqual(sizes, [12, 15, 16, 22], `字号应为 12/15/16/22，实际 ${sizes.join('/')}`);
+      assert.ok(!/font-weight:\s*bold/.test(style), '官方规范：不用 700（bold）做层级');
+      assert.ok(style.includes('border: 2px solid #40FF5E'), '焦点应是 2px 实线框');
       for (const banned of ['border-radius', 'box-shadow', 'text-shadow', 'gradient']) {
         assert.ok(!style.includes(banned), `样式里不该再出现 ${banned}`);
       }
@@ -1809,307 +1798,106 @@ export const suite = async (t: Tester): Promise<void> => {
   } else {
     const ti = await loadModule<{
       ACTION: Record<string, string>;
-      TEMPLE_DEFAULTS: {
-        settleMs: number;
-        cooldownMs: number;
-        repeatWindowMs: number;
-        upPairWindowMs: number;
-        upEchoMs: number;
-      };
       normalizeKey(event: unknown): string | null;
       rawKeyLabel(event: unknown): string;
       createInputRouter(opts?: Record<string, unknown>): {
-        feed(action: string, phase: 'down' | 'up'): string | null;
-        hasPendingTemple(): boolean;
+        feed(action: string | null, phase: 'down' | 'up'): string | null;
         cancel(): void;
       };
     }>(TEMPLE_INPUT_MODULE);
 
     const A = ti.ACTION;
 
-    /**
-     * 契约层有**两种投递方式**，收集动作时两个都要收：
-     *   · 同步动作（方向键 / 确认 / 返回）→ 由 `feed()` 的**返回值**给出；
-     *   · 异步动作（镜腿点按的延迟确认）→ 走 `onAction` 回调。
-     * 只收一个会误判成「没动作」。
-     */
-    function collectingRouter(got: string[]) {
-      const router = ti.createInputRouter({ onAction: (a: string) => got.push(a) });
-      const feed = router.feed.bind(router);
-      router.feed = (action: string, phase: 'down' | 'up') => {
-        const out = feed(action, phase);
+    /** 用可控时钟驱动路由，按真机时序喂事件，收集产出的动作 */
+    function run(events: Array<[string, 'down' | 'up', number]>) {
+      let now = 0;
+      const router = ti.createInputRouter({ now: () => now });
+      const got: string[] = [];
+      for (const [code, phase, dt] of events) {
+        now += dt;
+        const out = router.feed(ti.normalizeKey({ code }), phase);
         if (out) got.push(out);
-        return out;
-      };
-      return router;
+      }
+      return got;
     }
+    const press = (code: string, dt = 0): Array<[string, 'down' | 'up', number]> => [
+      [code, 'down', dt],
+      [code, 'up', 10],
+    ];
 
     await t.test('归一化：标准键值 → 页面动作', () => {
       assert.equal(ti.normalizeKey({ code: 'ArrowUp' }), A.UP);
-      assert.equal(ti.normalizeKey({ code: 'ArrowDown' }), A.DOWN);
-      assert.equal(ti.normalizeKey({ code: 'ArrowLeft' }), A.LEFT);
       assert.equal(ti.normalizeKey({ code: 'ArrowRight' }), A.RIGHT);
       assert.equal(ti.normalizeKey({ code: 'Enter' }), A.CONFIRM);
       assert.equal(ti.normalizeKey({ code: 'Backspace' }), A.BACK);
     });
 
-    await t.test('归一化：GlobalHook 是 Rokid Glasses 的镜腿按键', () => {
+    await t.test('归一化：GlobalHook 认得出来，但不产生页面动作', () => {
       assert.equal(ti.normalizeKey({ code: 'GlobalHook' }), A.TEMPLE);
+      assert.deepEqual(run([...press('GlobalHook'), ...press('GlobalHook', 2000)]), []);
     });
 
-    await t.test('归一化：code 缺失时用 key / keyCode 兜底', () => {
-      assert.equal(ti.normalizeKey({ key: 'ArrowLeft' }), A.LEFT);
-      assert.equal(ti.normalizeKey({ key: 'Up' }), A.UP);
+    await t.test('归一化：code 缺失时用 key / keyCode 兜底；认不出来返回 null', () => {
+      assert.equal(ti.normalizeKey({ key: 'Enter' }), A.CONFIRM);
       assert.equal(ti.normalizeKey({ keyCode: 37 }), A.LEFT);
-      assert.equal(ti.normalizeKey({ keyCode: 13 }), A.CONFIRM);
-      assert.equal(ti.normalizeKey({ keyCode: 8 }), A.BACK);
-    });
-
-    await t.test('归一化：认不出来的键返回 null（不产生动作）', () => {
       assert.equal(ti.normalizeKey({ code: 'KeyQ' }), null);
-      assert.equal(ti.normalizeKey({}), null);
       assert.equal(ti.normalizeKey(null), null);
     });
 
-    await t.test('原始键值可见（真机自证 DEVICE-CHECKLIST §1.5 T2）', () => {
+    await t.test('原始键值可见（真机日志自证）', () => {
       assert.equal(ti.rawKeyLabel({ code: 'GlobalHook' }), 'GlobalHook');
-      assert.equal(ti.rawKeyLabel({ key: 'ArrowLeft' }), 'ArrowLeft');
-      assert.equal(ti.rawKeyLabel({ keyCode: 37 }), '37');
-      assert.equal(ti.rawKeyLabel(null), '');
+      assert.equal(ti.rawKeyLabel({ keyCode: 13 }), '13');
     });
 
-    /* ---- 真机手势实测表（言值项目，已上架）↓ ---- */
-
-    await t.test('真机前滑 = ArrowRight + ArrowDown ⇒ 只走一档、不确认', async () => {
-      const got: string[] = [];
-      const router = collectingRouter(got);
-      router.feed(A.TEMPLE, 'down');
-      await sleep(60);
-      const first = router.feed(A.RIGHT, 'down');
-      await sleep(20);
-      const second = router.feed(A.DOWN, 'down');
-      await sleep(ti.TEMPLE_DEFAULTS.settleMs + 120);
-      assert.equal(first, A.RIGHT, '第一个方向键立即生效');
-      assert.equal(second, null, '配对键必须被吸收（否则一次滑动跳两宫）');
-      assert.deepEqual(got, [A.RIGHT], '整段手势只产生一次动作，而且不是确认');
+    await t.test('真机前滑 = GlobalHook → Right + Down ⇒ 只走一档、不确认', () => {
+      assert.deepEqual(run([...press('GlobalHook'), ...press('ArrowRight', 100), ...press('ArrowDown', 5)]), [A.RIGHT]);
     });
 
-    await t.test('真机后滑 = ArrowLeft + ArrowUp ⇒ 只走一档、不确认', async () => {
-      const got: string[] = [];
-      const router = collectingRouter(got);
-      router.feed(A.TEMPLE, 'down');
-      await sleep(60);
-      const first = router.feed(A.LEFT, 'down');
-      await sleep(20);
-      const second = router.feed(A.UP, 'down');
-      await sleep(ti.TEMPLE_DEFAULTS.settleMs + 120);
-      assert.equal(first, A.LEFT);
-      assert.equal(second, null, '配对键必须被吸收');
-      assert.deepEqual(got, [A.LEFT], '整段手势只产生一次动作，而且不是确认');
-    });
-
-    await t.test('真机单击 = GlobalHook → 600ms → Enter ⇒ 只确认一次', async () => {
-      const got: string[] = [];
-      const router = ti.createInputRouter({ onAction: (a: string) => got.push(a) });
-      router.feed(A.TEMPLE, 'down');
-      await sleep(600);
-      router.feed(A.CONFIRM, 'down');
-      await sleep(ti.TEMPLE_DEFAULTS.cooldownMs + 120);
-      assert.equal(
-        got.filter((a) => a === A.CONFIRM).length,
-        1,
-        '补发的 Enter 是同一次点按的回声，不能再确认一次（否则「点一次跳两页」）',
-      );
-    });
-
-    await t.test('真机双击 = GlobalHook ×2 → Backspace ⇒ double、且不确认', async () => {
-      const got: string[] = [];
-      const router = ti.createInputRouter({ onAction: (a: string) => got.push(a) });
-      router.feed(A.TEMPLE, 'down');
-      await sleep(60);
-      router.feed(A.TEMPLE, 'down');
-      await sleep(60);
-      const emitted = router.feed(A.BACK, 'down');
-      await sleep(ti.TEMPLE_DEFAULTS.settleMs + 120);
-      assert.equal(emitted, A.DOUBLE, 'GlobalHook 之后的 Backspace 是双击补发');
-      assert.equal(got.filter((a) => a === A.CONFIRM).length, 0, '双击不能确认');
-    });
-
-    await t.test('双击的 Backspace 抬起不能再执行一次返回', async () => {
-      /**
-       * 这条钉的是一次**真实踩到**的 bug：
-       * 双击的 `Backspace` 抬起到达时，双击候选已经被消费掉了，
-       * 于是抬起被判成「不是双击」⇒ 判成 `BACK`。
-       * 如果按下/抬起的配对按判出来的动作分别记，
-       * `DOUBLE` 的按下与 `BACK` 的抬起就配不上 ——
-       * **抬起会多执行一次返回**。
-       *
-       * 症状：双击切层 ⇒ 顺手把浮层也关了（板面态则跳到生辰录入）。
-       */
-      const got: string[] = [];
-      const router = collectingRouter(got);
-      router.feed(A.TEMPLE, 'down');
-      router.feed(A.TEMPLE, 'up');
-      await sleep(120);
-      router.feed(A.TEMPLE, 'down');
-      router.feed(A.TEMPLE, 'up');
-      await sleep(120);
-      const down = router.feed(A.BACK, 'down');
-      const up = router.feed(A.BACK, 'up');
-      assert.equal(down, A.DOUBLE);
-      assert.equal(up, null, '抬起必须被配对吸收');
-      assert.deepEqual(got, [A.DOUBLE], '整段双击只产生一个动作');
-    });
-
-    await t.test('确认动作作废双击候选（之后的返回键仍是返回）', async () => {
-      const got: string[] = [];
-      const router = collectingRouter(got);
-      router.feed(A.TEMPLE, 'down');
-      router.feed(A.TEMPLE, 'up');
-      await sleep(120);
-      router.feed(A.TEMPLE, 'down');
-      router.feed(A.TEMPLE, 'up');
-      await sleep(120);
-      router.feed(A.BACK, 'down'); // 双击
-      await sleep(300);
-      router.feed(A.CONFIRM, 'down'); // 中间发生了一次确认
-      await sleep(200);
-      assert.equal(
-        router.feed(A.BACK, 'down'),
-        A.BACK,
-        '确认之后，物理返回键不能再被判成双击（否则「按返回键却切了层」）',
-      );
-    });
-
-    await t.test('双击间隔 120ms 也要认得出来（镜腿回声窗口比方向键抖动窗口窄）', async () => {
-      // 镜腿的回声窗口必须比方向键的 150ms 抖动窗口窄，
-      // 否则间隔偏短的双击会被当成回声丢掉第一个 ——
-      // 「双击切层」就变成时灵时不灵。
-      const router = ti.createInputRouter({});
-      router.feed(A.TEMPLE, 'down');
-      router.feed(A.TEMPLE, 'up');
-      await sleep(120);
-      router.feed(A.TEMPLE, 'down');
-      router.feed(A.TEMPLE, 'up');
-      await sleep(120);
-      assert.equal(router.feed(A.BACK, 'down'), A.DOUBLE);
-    });
-
-    await t.test('模拟器双击 = GlobalHook → Backspace ⇒ double', async () => {
-      const router = ti.createInputRouter({});
-      router.feed(A.TEMPLE, 'down');
-      const emitted = router.feed(A.BACK, 'down');
-      assert.equal(emitted, A.DOUBLE);
-    });
-
-    await t.test('模拟器单击 = GlobalHook → Enter ⇒ 只确认一次', async () => {
-      const got: string[] = [];
-      const router = collectingRouter(got);
-      router.feed(A.TEMPLE, 'down');
-      const emitted = router.feed(A.CONFIRM, 'down');
-      await sleep(ti.TEMPLE_DEFAULTS.cooldownMs + 120);
-      assert.equal(emitted, A.CONFIRM);
-      assert.deepEqual(got, [A.CONFIRM], '单击只确认一次');
-    });
-
-    await t.test('GlobalHook 的抬起不能取消挂起的单击判定', async () => {
-      const got: string[] = [];
-      const router = ti.createInputRouter({ onAction: (a: string) => got.push(a) });
-      router.feed(A.TEMPLE, 'down');
-      await sleep(20);
-      /** 宿主对同一个物理操作同时报 keydown 和 keyup（Studio 模拟器就是 1ms 内两次） */
-      router.feed(A.TEMPLE, 'up');
-      await sleep(ti.TEMPLE_DEFAULTS.settleMs + 120);
+    await t.test('真机后滑 = GlobalHook → Left + Left + Up（方向键晚到 320ms）⇒ 只走一档、不确认', () => {
       assert.deepEqual(
-        got,
-        [A.CONFIRM],
-        '抬起只是配对收尾；若被当成第二个 GlobalHook，点按就永远不确认',
+        run([...press('GlobalHook'), ...press('ArrowLeft', 320), ...press('ArrowLeft', 3), ...press('ArrowUp', 3)]),
+        [A.LEFT],
       );
     });
 
-    await t.test('物理返回键（裸 Backspace）⇒ back，不是 double', () => {
-      const router = ti.createInputRouter({});
-      assert.equal(router.feed(A.BACK, 'down'), A.BACK);
+    await t.test('配对键到达顺序反过来（Down 先到）方向不变', () => {
+      assert.deepEqual(run([...press('ArrowDown'), ...press('ArrowRight', 5)]), [A.RIGHT]);
+      assert.deepEqual(run([...press('ArrowUp'), ...press('ArrowLeft', 5)]), [A.LEFT]);
     });
 
-    await t.test('单击之后按物理返回键 ⇒ back，不是 double', async () => {
-      const router = ti.createInputRouter({});
-      router.feed(A.TEMPLE, 'down');
-      await sleep(ti.TEMPLE_DEFAULTS.settleMs + 80);
-      assert.equal(
-        router.feed(A.BACK, 'down'),
-        A.BACK,
-        '单击的 GlobalHook 不能把后来的物理返回键变成双击',
+    await t.test('真机单击 = GlobalHook → 470~600ms → Enter ⇒ 只确认一次', () => {
+      assert.deepEqual(run([...press('GlobalHook'), ...press('Enter', 600)]), [A.CONFIRM]);
+      assert.deepEqual(run([...press('GlobalHook'), ...press('Enter', 470)]), [A.CONFIRM]);
+    });
+
+    await t.test('真机双击 = GlobalHook ×2 → Backspace ⇒ 只返回一次、不确认', () => {
+      assert.deepEqual(run([...press('GlobalHook'), ...press('GlobalHook', 240), ...press('Backspace', 200)]), [A.BACK]);
+    });
+
+    await t.test('宿主只报 keyup（没有配对的 down）⇒ 照样执行一次', () => {
+      assert.deepEqual(run([['Enter', 'up', 0]]), [A.CONFIRM]);
+      assert.deepEqual(run([['Backspace', 'up', 0]]), [A.BACK]);
+    });
+
+    await t.test('宿主重复投递同一次确认（350ms 内）⇒ 只执行一次', () => {
+      assert.deepEqual(run([['Enter', 'up', 0], ['Enter', 'up', 100]]), [A.CONFIRM]);
+    });
+
+    await t.test('用户真实连点两次确认（间隔 800ms）⇒ 两次都生效', () => {
+      assert.deepEqual(run([...press('Enter'), ...press('Enter', 800)]), [A.CONFIRM, A.CONFIRM]);
+    });
+
+    await t.test('两次真实滑动（间隔 400ms）⇒ 两次都生效', () => {
+      assert.deepEqual(
+        run([...press('ArrowRight'), ...press('ArrowDown', 5), ...press('ArrowRight', 400), ...press('ArrowDown', 5)]),
+        [A.RIGHT, A.RIGHT],
       );
     });
 
-    await t.test('快速连续两次同向滑动（模拟器只发一个方向键）⇒ 两次都生效', async () => {
-      const router = ti.createInputRouter({});
-      assert.equal(router.feed(A.UP, 'down'), A.UP);
-      await sleep(250);
-      assert.equal(
-        router.feed(A.UP, 'down'),
-        A.UP,
-        '同向的第二次滑动不能被配对窗口吞掉（判据是配对关系，不是时间窗）',
-      );
-    });
-
-    await t.test('配对窗口内的同向滑动（180ms）也算两次', async () => {
-      const router = ti.createInputRouter({});
-      assert.equal(router.feed(A.UP, 'down'), A.UP);
-      await sleep(180);
-      assert.equal(router.feed(A.UP, 'down'), A.UP, '同键不是配对键 ⇒ 新的一次滑动');
-    });
-
-    /* ---- 通用契约 ↓ ---- */
-
-    await t.test('按下 + 抬起配对 ⇒ 只执行一次', () => {
-      const got: string[] = [];
-      const router = ti.createInputRouter({ onAction: (a: string) => got.push(a) });
-      const down = router.feed(A.CONFIRM, 'down');
-      const up = router.feed(A.CONFIRM, 'up');
-      assert.equal(down, A.CONFIRM);
-      assert.equal(up, null, '配对的抬起不再执行');
-      assert.deepEqual(got, []);
-    });
-
-    await t.test('宿主只报 keyup（没有配对的 down）⇒ 照样执行', () => {
-      const router = ti.createInputRouter({});
-      assert.equal(router.feed(A.LEFT, 'up'), A.LEFT);
-    });
-
-    await t.test('滑动抖动（短时间连报同键 down）⇒ 只执行一次', () => {
-      const router = ti.createInputRouter({});
-      assert.equal(router.feed(A.LEFT, 'down'), A.LEFT);
-      assert.equal(router.feed(A.LEFT, 'down'), null, '抖动应被丢弃');
-    });
-
-    await t.test('同一次点按走两条通道（GlobalHook + Enter）⇒ 只确认一次', async () => {
-      const got: string[] = [];
-      const router = ti.createInputRouter({ onAction: (a: string) => got.push(a) });
-      router.feed(A.TEMPLE, 'down');
-      await sleep(ti.TEMPLE_DEFAULTS.settleMs + 80);
-      router.feed(A.CONFIRM, 'up');
-      await sleep(ti.TEMPLE_DEFAULTS.cooldownMs + 80);
-      assert.equal(got.filter((a) => a === A.CONFIRM).length, 1, '回声只能确认一次');
-    });
-
-    await t.test('用户连点两次确认（间隔超过冷却）⇒ 两次都要生效', async () => {
-      const got: string[] = [];
-      const router = ti.createInputRouter({ onAction: (a: string) => got.push(a) });
-      router.feed(A.TEMPLE, 'down');
-      await sleep(ti.TEMPLE_DEFAULTS.settleMs + 60);
-      await sleep(ti.TEMPLE_DEFAULTS.cooldownMs + 120);
-      router.feed(A.TEMPLE, 'down');
-      await sleep(ti.TEMPLE_DEFAULTS.settleMs + 120);
-      assert.equal(got.filter((a) => a === A.CONFIRM).length, 2, '真实连点不能被吞');
-    });
-
-    await t.test('方向键真实连按（间隔 250ms）⇒ 两次都要生效', async () => {
-      const router = ti.createInputRouter({});
-      assert.equal(router.feed(A.LEFT, 'up'), A.LEFT);
-      await sleep(250);
-      assert.equal(router.feed(A.LEFT, 'up'), A.LEFT, '同键连按不该被回声窗口吞掉');
+    await t.test('一组滑动不会无限合并（连续抖动超过 600ms 后再出一档）', () => {
+      const ev: Array<[string, 'down' | 'up', number]> = [];
+      for (let i = 0; i < 8; i += 1) ev.push(['ArrowRight', 'down', 100]);
+      assert.equal(run(ev).length, 2);
     });
   }
 
@@ -2146,6 +1934,16 @@ export const suite = async (t: Tester): Promise<void> => {
       day: b.day,
       hour: b.hour,
       gender: b.gender,
+    });
+
+    await t.test('入参保留数字字符串，拒绝空时辰、非法日期和损坏的存档', () => {
+      const birth = { year: 2000, month: 2, day: 29, hour: 0, gender: 'male' };
+      for (const hour of ['', '  ', null, false, []]) {
+        assert.equal(bs.birthFromQuery({ ...birth, hour }), null);
+      }
+      assert.equal(bs.birthFromQuery({ ...birth, hour: '00' })?.hour, 0);
+      assert.equal(bs.birthFromQuery({ ...birth, year: 1900 }), null);
+      assert.equal(bs.resolveInitialBirth({}, { ...birth, hour: 12 }).demo, true);
     });
 
     await t.test('对话流入参优先，且不标记为示例盘', () => {

@@ -29,8 +29,8 @@ export interface AskStreamDone {
 export interface AskStreamHandlers {
   /** 正文增量 */
   onDelta(text: string): void;
-  /** 思维链增量（等待期进度展示用；不思考的老 provider 不会触发） */
-  onThinking?(text: string): void;
+  /** 模型已开始处理，尚未输出正文。 */
+  onThinking?(): void;
   /** 全文与自检结论 */
   onDone(payload: AskStreamDone): void;
   /** 失败（未覆盖 / provider 报错 / 网络中断） */
@@ -129,7 +129,7 @@ function dispatch(evt: RawEvent, handlers: AskStreamHandlers): void {
       if (evt.text) handlers.onDelta(evt.text);
       return;
     case 'thinking':
-      if (evt.text) handlers.onThinking?.(evt.text);
+      handlers.onThinking?.();
       return;
     case 'done':
       handlers.onDone({

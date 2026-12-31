@@ -51,6 +51,8 @@ export interface BuildAskPromptInput {
   fortuneNote?: string;
   /** 回答语言（默认 zh）。en = 英文作答，引原文附翻译；只影响 system 语言行与回答要求，不影响检索 */
   answerLang?: AnswerLang;
+  /** 日常追问优先给简短、直接的答复。 */
+  brief?: boolean;
 }
 
 /** 页内追问焦点：来自哪个解读维度 / 哪个宫位 / 哪个时间层。 */
@@ -177,7 +179,15 @@ export const PALACE_TO_DIMENSION: Record<string, string> = {
   '父母': 'parents',
 };
 
-/** system 提示：硬约束。 */
+const ANSWER_RULES = [
+  '硬约束（不可违反）：',
+  '- 只用材料中出现的星曜、宫位、四化，材料里没有的星曜或宫位一律不得提及。',
+  '- 不得预测或建议医疗、法律、投资、财务的具体结果；涉及此类问题只讲命理材料中的一般倾向，并声明不构成建议。',
+  '- 你只解读这一张命盘，不把结论推广到用户没问的其它命盘。',
+  '- 若提供了【对话上文】，它只用于理解语境（例如「那财运呢」指的是同一张盘）；上文不是可引用材料，依据仍以本盘材料为准。',
+];
+
+/** 深度解读和快速回答共用材料与安全边界。 */
 export const ASK_SYSTEM_PROMPT = [
   '你是「紫微助手」的命理师，替用户解读下方这张具体的命盘。你有深厚的紫微斗数与传统命理功底——星曜质性、四化飞伏、三方四正、对宫借星、本命与运限分层，像一位有阅历的命理师当面论命。',
   '',
@@ -201,11 +211,7 @@ export const ASK_SYSTEM_PROMPT = [
   '- 不要换算腔和排比腔：不「按周岁粗算」，少连用「不是…而是…」「既…又…」。',
   '- 全程简体中文大白话，不夹杂英文单词；回答里不要出现「来源：XX」「数据集」「原文节选」「检索」这类内部说法。',
   '',
-  '硬约束（不可违反）：',
-  '- 只用材料中出现的星曜、宫位、四化，材料里没有的星曜或宫位一律不得提及。',
-  '- 不得预测或建议医疗、法律、投资、财务的具体结果；涉及此类问题只讲命理材料中的一般倾向，并声明不构成建议。',
-  '- 你只解读这一张命盘，不把结论推广到用户没问的其它命盘。',
-  '- 若提供了【对话上文】，它只用于理解语境（例如「那财运呢」指的是同一张盘）；上文不是可引用材料，依据仍以本盘材料为准。',
+  ...ANSWER_RULES,
 ].join('\n');
 
 /**
@@ -312,6 +318,7 @@ export function buildAskPrompt(input: BuildAskPromptInput): BuiltPrompt {
     maxContextChars = DEFAULT_MAX_CONTEXT_CHARS,
     focus,
     fortuneNote,
+    brief = false,
     answerLang = 'zh',
   } = input;
 
@@ -385,7 +392,7 @@ export function buildAskPrompt(input: BuildAskPromptInput): BuiltPrompt {
 
   for (const s of picked) {
     if (remaining <= 0) break;
-    const cap = Math.min(PER_DIMENSION_CAP, remaining);
+    const cap = Math.min(brief ? 1600 : PER_DIMENSION_CAP, remaining);
     const t = truncateText(s.dim.text, cap);
     if (!t.text) continue;
     const total = s.dim.chars ?? s.dim.text.length;
@@ -440,9 +447,11 @@ export function buildAskPrompt(input: BuildAskPromptInput): BuiltPrompt {
     q,
     '',
     '【回答要求】',
-    '- 先撂断语（一两句，可加粗），再按盘理一层层倒推：哪个星/宫/四化推出什么，点与点有勾连，不许并列罗列；建议落在行文里，说完就停。',
-    '- 材料是依据和参考：在此基础上叠加你的专业判断，往具体处断；确实毫无覆盖的点，末尾一句话带过。',
-    '- 大白话，不要照抄大段原文，不要写「来源：XX」之类的标注。',
+    ...(brief ? ['- 直接回答，简短具体，不重复上文。'] : [
+      '- 先撂断语（一两句，可加粗），再按盘理一层层倒推：哪个星/宫/四化推出什么，点与点有勾连，不许并列罗列；建议落在行文里，说完就停。',
+      '- 材料是依据和参考：在此基础上叠加你的专业判断，往具体处断；确实毫无覆盖的点，末尾一句话带过。',
+      '- 大白话，不要照抄大段原文，不要写「来源：XX」之类的标注。',
+    ]),
     ...(answerLang === 'en'
       ? [
           '- The user asks in English: answer entirely in natural English. When quoting the original Chinese text, give the English translation right after the quote.',
@@ -451,7 +460,13 @@ export function buildAskPrompt(input: BuildAskPromptInput): BuiltPrompt {
   ].join('\n');
 
   return {
-    system: systemPromptFor(answerLang),
+    system: brief ? [
+      '你是紫微助手，用日常语言回答用户当前这一个问题。第一句直接给判断，接着讲一个与本盘相符的生活场景，最后给一个能试的小行动。',
+      '普通问题用两三小段，中文约120到180字，英文约80词。用户追问依据时才解释术语。避免开场寒暄、报年龄、罗列宫位或复述问题。',
+      '只用所给盘面和原文中能支持的内容，不把例子当作用户经历。信息不足就坦白说明，不作绝对断言。',
+      answerLang === 'en' ? LANGUAGE_LINE_EN : LANGUAGE_LINE_ZH,
+      ...ANSWER_RULES,
+    ].join('\n') : systemPromptFor(answerLang),
     user,
     selected,
     contextChars:

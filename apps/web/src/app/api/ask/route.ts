@@ -6,7 +6,7 @@
  * 跑机械防编造自检（结论随 done 事件一起给）。
  *
  * 响应格式（一行一个 JSON，`data:` 前缀）：
- *   {type:'thinking',   text}                  思维链增量（等待期进度展示，不进正文）
+ *   {type:'thinking'}                         仅通知一次等待状态
  *   {type:'delta',      text}                  正文增量
  *   {type:'done',       answer, cited, verification, model}   全文 + 自检结论
  *   {type:'not-covered',message}               样本库未覆盖（原样透出 core 的说明）
@@ -18,6 +18,7 @@ import {
   AskService,
   AskProviderNotConfiguredError,
   AskProviderError,
+  resolveProviderFromEnv,
   type AskTurn,
 } from '@ziwei/ask';
 import { cookies } from 'next/headers';
@@ -120,16 +121,14 @@ export async function POST(request: Request) {
     refund = r.refund;
   }
 
-  const service = new AskService({
-    ...(userProvider ? { provider: userProvider } : {}),
-    answerLang: lang,
-  });
+  const deep = str(formData, 'thinking').trim() === 'enabled';
+  // 仅选择服务端预设的模型。用户自配的模型与密钥始终一起使用。
+  const deepModel = process.env.ZIWEI_ASK_DEEP_MODEL?.trim();
+  const provider = userProvider ?? (deep && deepModel
+    ? resolveProviderFromEnv({ ...process.env, ZIWEI_ASK_MODEL: deepModel })
+    : undefined);
+  const options = { provider, answerLang: lang, brief: !deep };
   const turns = parseTurns(str(formData, 'turns'));
-
-  // 思考模式开关：'enabled' / 'disabled'，缺省走 provider 默认（DeepSeek 默认开）
-  const thinkingRaw = str(formData, 'thinking').trim();
-  const thinking =
-    thinkingRaw === 'enabled' || thinkingRaw === 'disabled' ? thinkingRaw : undefined;
 
   // 页内追问焦点：来自哪个解读维度 / 宫位 / 时间层（未知值在 prompt 层会被忽略）
   const timeRaw = str(formData, 'time').trim();
@@ -166,16 +165,13 @@ export async function POST(request: Request) {
         const baseBudget = userCfg?.maxTokens ?? 8000;
         const RETRY_BUDGET = Math.max(32000, baseBudget * 2);
         let finalEmptyError = false;
+        let notified = false;
 
         for (let attempt = 0; attempt < 2; attempt++) {
-          const svc =
-            attempt === 0
-              ? service
-              : new AskService({
-                  ...(userProvider ? { provider: userProvider } : {}),
-                  maxTokens: RETRY_BUDGET,
-                  answerLang: lang,
-                });
+          const svc = new AskService({
+            ...options,
+            ...(attempt ? { maxTokens: RETRY_BUDGET } : {}),
+          });
           let emptyThisAttempt = false;
 
           for await (const ev of svc.askStream(
@@ -184,13 +180,14 @@ export async function POST(request: Request) {
             turns,
             {
               ...(Object.keys(focus).length > 0 ? { focus } : {}),
-              ...(thinking ? { thinking } : {}),
+              thinking: deep ? 'enabled' : 'disabled',
             },
           )) {
             if (ev.type === 'delta') {
               send({ type: 'delta', text: ev.text });
             } else if (ev.type === 'thinking') {
-              send({ type: 'thinking', text: ev.text });
+              if (!notified) send({ type: 'thinking' });
+              notified = true;
             } else if (ev.type === 'done') {
               if (!ev.answer.trim()) {
                 // 空正文 = 失败（不是「成功的空回答」）：交给外层决定是否重试
@@ -220,25 +217,13 @@ export async function POST(request: Request) {
           }
 
           if (!emptyThisAttempt) break;
-          if (attempt === 0) {
-            // 让按钮打点：告诉用户正在自动补救，而不是卡死
-            send({
-              type: 'thinking',
-              text: '（思考占满了输出预算，正在自动加大预算重试一次…） / (Thinking used up the output budget — retrying once with a larger budget…)',
-            });
-          } else {
-            finalEmptyError = true;
-          }
+          if (attempt === 1) finalEmptyError = true;
         }
 
         if (finalEmptyError) {
           send({
             type: 'error',
-            message:
-              '模型连续两次没有产出正文（思考占满了输出预算）。可以稍后重试；' +
-              '如果反复出现，建议换用不带思考的模型（MiniMax-M2.5 等）。 / ' +
-              'The model returned an empty answer twice (thinking consumed the whole output budget). ' +
-              'Retry in a moment; if this keeps happening, switch to a non-reasoning model (e.g. MiniMax-M2.5).',
+            message: '暂时没有收到完整回答，请稍后重试。 / No answer received. Please try again later.',
           });
         }
       } catch (err) {

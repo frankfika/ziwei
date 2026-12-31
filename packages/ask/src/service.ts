@@ -46,6 +46,7 @@ export interface AskServiceOptions {
   temperature?: number;
   /** 回答语言（默认 zh）：进 prompt 的语言行与回答要求，不影响检索。 */
   answerLang?: AnswerLang;
+  brief?: boolean;
 }
 
 export type AskResult =
@@ -114,6 +115,7 @@ export class AskService {
   private readonly maxTokens?: number;
   private readonly temperature?: number;
   private readonly answerLang: AnswerLang;
+  private readonly brief: boolean;
 
   constructor(opts: AskServiceOptions = {}) {
     this.service = opts.service ?? new ZiweiService();
@@ -122,6 +124,7 @@ export class AskService {
     this.maxTokens = opts.maxTokens;
     this.temperature = opts.temperature;
     this.answerLang = opts.answerLang ?? 'zh';
+    this.brief = opts.brief ?? false;
   }
 
   /**
@@ -142,6 +145,7 @@ export class AskService {
       dimensions: reading.dimensions,
       maxContextChars: this.maxContextChars,
       answerLang: this.answerLang,
+      brief: this.brief,
     });
     return { prompt, chart };
   }
@@ -241,6 +245,7 @@ export class AskService {
       ...(fortuneNote ? { fortuneNote } : {}),
       maxContextChars: this.maxContextChars,
       answerLang: this.answerLang,
+      brief: this.brief,
     });
 
     return {

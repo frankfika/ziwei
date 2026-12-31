@@ -9,7 +9,7 @@
 
 import assert from 'node:assert/strict';
 
-import { ASK_SYSTEM_PROMPT, buildAskPrompt, systemPromptFor } from '@ziwei/ask';
+import { ASK_SYSTEM_PROMPT, buildAskPrompt, systemPromptFor, createOpenAICompatibleProvider } from '@ziwei/ask';
 
 import type { Tester } from './harness';
 
@@ -66,5 +66,47 @@ export const suite = async (t: Tester): Promise<void> => {
       `\n- ${EN_REQUIREMENT_LINE}: answer entirely in natural English. When quoting the original Chinese text, give the English translation right after the quote.`,
       'en user 尾部应只有追加的英文条款',
     );
+  });
+
+  await t.test('简答先给重点，保留焦点、语种和材料边界', () => {
+    for (const lang of ['zh', 'en'] as const) {
+      const result = buildAskPrompt({
+        ...BASE, answerLang: lang, brief: true, focus: { dimension: 'love' },
+        dimensions: DIMENSIONS.map(d => ({ ...d, text: d.text.repeat(250) })),
+      });
+      assert.ok(result.system.includes('第一句直接给判断'));
+      assert.ok(result.system.includes(lang === 'zh' ? ZH_LANG_LINE : EN_LANG_LINE));
+      assert.ok(result.system.includes('不得提及') && result.system.includes('不得预测'));
+      assert.equal(result.selected[0].key, 'love');
+      assert.ok(result.selected.every(d => d.includedChars <= 1600));
+      assert.ok(!result.user.includes('一层层倒推'));
+    }
+  });
+
+  await t.test('MiniMax 的快速与深度选项不影响旧模型或其他兼容接口', async () => {
+    for (const [baseUrl, model, thinking, effort] of [
+      ['https://api.minimaxi.com/v1', 'MiniMax-M3.1-Flash', 'disabled', 'low'],
+      ['https://api.minimaxi.com/v1', 'MiniMax-M4', 'enabled', 'medium'],
+      ['https://api.minimax.io/v1', 'MiniMax-M4', 'disabled', 'low'],
+      ['https://api.minimaxi.com/v1', 'MiniMax-M4', undefined, undefined],
+      ['https://api.minimaxi.com/v1', 'MiniMax-M3', 'disabled', undefined],
+      ['https://example.org/v1', 'MiniMax-M4', 'disabled', undefined],
+      ['https://api.deepseek.com/v1', 'deepseek-chat', 'disabled', undefined],
+    ] as const) {
+      let sent: Record<string, unknown> = {};
+      const provider = createOpenAICompatibleProvider({
+        baseUrl, model,
+        fetchImpl: async (_, init) => {
+          sent = JSON.parse(String(init?.body));
+          return new Response('data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n');
+        },
+      });
+      for await (const ev of provider.stream({ system: 'S', user: 'U', thinking })) {
+        assert.notEqual(ev.type, 'error');
+      }
+      assert.equal(sent.model, model);
+      assert.equal(sent.reasoning_effort, effort);
+      assert.deepEqual(sent.thinking, model === 'deepseek-chat' ? { type: 'disabled' } : undefined);
+    }
   });
 };

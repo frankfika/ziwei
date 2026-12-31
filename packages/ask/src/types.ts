@@ -20,7 +20,7 @@ export interface AskRequest {
   temperature?: number;
   /**
    * 思考模式开关（`'enabled'` / `'disabled'`）。
-   * 目前只有 DeepSeek 系端点认这个字段；不传或传给不认识的 provider 时按其默认行为。
+   * DeepSeek 可直接开关。支持分档的 MiniMax 模型使用低或中等推理强度。
    */
   thinking?: 'enabled' | 'disabled';
   /** 中断信号（超时 / 取消）。 */

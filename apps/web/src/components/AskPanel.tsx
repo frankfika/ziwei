@@ -431,10 +431,10 @@ export default function AskPanel({
     newThread();
   };
   const [expanded, setExpanded] = useState(true);
-  /** 深度思考开关：发给 /api/ask 的 thinking 字段（DeepSeek 等支持思考的模型生效），记住选择 */
-  const [deepThink, setDeepThink] = useState(true);
+  /** 默认快速回答，保留用户主动开启的深度思考偏好。 */
+  const [deepThink, setDeepThink] = useState(false);
   useEffect(() => {
-    if (window.localStorage.getItem('ziwei.deepThink') === '0') setDeepThink(false);
+    if (window.localStorage.getItem('ziwei.deepThink') === '1') setDeepThink(true);
   }, []);
   const toggleDeepThink = () => {
     setDeepThink((v) => {

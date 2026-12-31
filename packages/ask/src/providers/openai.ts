@@ -119,11 +119,15 @@ export function createOpenAICompatibleProvider(
     if (req.thinking && /deepseek/i.test(endpoint ?? baseUrl)) {
       body.thinking = { type: req.thinking };
     }
+    // 仅在支持调节推理强度的 MiniMax 官方模型上发送。未显式选择时保留 SDK 的原有行为。
+    if (req.thinking && /^https:\/\/api\.minimax(?:i\.com|\.io)\//i.test(url)
+        && /^MiniMax-(?:M4(?:-Highspeed)?|M3\.1-Flash)$/i.test(model)) {
+      body.reasoning_effort = req.thinking === 'enabled' ? 'medium' : 'low';
+    }
     if (stream) {
       body.stream = true;
       body.stream_options = { include_usage: true };
-      // MiniMax 的思维链拆分开关：开了之后思考过程走独立的 reasoning_content 增量，
-      // 等待期能实时展示「模型在想什么」。别的 provider 不认这个字段，只在 MiniMax 端点上发。
+      // MiniMax 将推理与正文分流，网页只需要一次等待状态。
       if (/minimax/i.test(baseUrl)) body.reasoning_split = true;
     }
     return body;

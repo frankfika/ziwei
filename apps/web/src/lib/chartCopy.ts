@@ -22,6 +22,7 @@ export const PALACE_EN: Record<string, string> = {
   疾厄宫: 'Health Palace',
   迁移宫: 'Travel Palace',
   交友宫: 'Friends Palace',
+  仆役宫: 'Friends Palace',
   朋友宫: 'Friends Palace',
   官禄宫: 'Career Palace',
   田宅宫: 'Property Palace',
@@ -40,6 +41,7 @@ const PALACE_EN_SHORT: Record<string, string> = {
   疾厄宫: 'Health',
   迁移宫: 'Travel',
   交友宫: 'Friends',
+  仆役宫: 'Friends',
   朋友宫: 'Friends',
   官禄宫: 'Career',
   田宅宫: 'Property',
@@ -294,7 +296,7 @@ const ZH: ChartCopy = {
   tabReading: '解读',
   tabListAria: '盘面视图',
   askPalaceSeed: (palace) => `帮我看看我的${palace}。`,
-  askDimensionSeed: (label) => `帮我看看${label}方面，原文是怎么说的？`,
+  askDimensionSeed: (label) => `刚读完「${label}」，能结合我的命盘，举个生活中的例子吗？`,
   askYearSeed: '今年流年整体如何？流年命宫和流年四化带来了什么？',
   askLimitSeed: '当前这步大限整体如何？大限命宫和大限四化怎么看？',
 };
@@ -396,7 +398,7 @@ const EN: ChartCopy = {
   tabReading: 'Interpretation',
   tabListAria: 'Chart views',
   askPalaceSeed: (palace) => `Tell me about my ${palaceLabel(palace, 'en')}.`,
-  askDimensionSeed: (label) => `What does the source text say about ${label}?`,
+  askDimensionSeed: (label) => `I just read “${label}”. Could you give me an everyday example from my chart?`,
   askYearSeed: 'How is this year overall? What do the annual life palace and the annual transformations bring?',
   askLimitSeed: 'How is this major limit overall? How do the limit life palace and the limit transformations read?',
 };

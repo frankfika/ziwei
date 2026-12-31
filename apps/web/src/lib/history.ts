@@ -4,6 +4,7 @@ import { GENDER_LABEL, SHICHEN_NAMES, formatClock, formatDate, resolveForm } fro
 import { dropAskThreads, restoreAskThreads, trashAskThreads } from '@/lib/askThreads';
 
 const STORAGE_KEY = 'ziwei_history';
+export const SELECT_KEY = 'ziwei_selected_profile';
 /** 已删除档案的回收站 key（删除可撤销，30 天后才真正清除） */
 const BIN_KEY = 'ziwei_history_bin';
 /** 星册最多存的张数（超出时挤掉最早的，界面会提示） */
@@ -209,6 +210,10 @@ export function useHistory() {
     }
     const updated = nextList(readStore(), entry);
     writeStore(updated);
+    // 新排的盘也是返回漫画后默认继续聊的那一张。
+    try {
+      localStorage.setItem(SELECT_KEY, entry.id);
+    } catch { /* 隐私模式下历史可能不可用 */ }
     setHistory(updated);
   }, []);
 

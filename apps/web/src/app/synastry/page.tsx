@@ -7,7 +7,6 @@ import { SI_HUA_TABLE } from '@ziwei/chart-engine';
 import type { ChartJSON } from '@ziwei/chart-engine';
 import { SHICHEN_NAMES } from '@/lib/birth';
 import SynastryForm from '@/components/SynastryForm';
-import Seal from '@/components/Seal';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: '双人合盘 · Synastry' };
@@ -62,12 +61,7 @@ export default async function SynastryPage({
     const toParts = (p: ReturnType<typeof readPerson>) =>
       p ? { year: String(p.year), month: String(p.month), day: String(p.day) } : {};
     return (
-      <div className="mx-auto w-full max-w-3xl px-5 py-10 sm:px-8">
-        <div className="mb-2 flex items-center gap-3">
-          <h1 className="font-serif text-title font-semibold text-ink">{copy.synTitle}</h1>
-          <Seal />
-        </div>
-        <p className="mb-6 text-2xs leading-relaxed text-ink-3">{copy.synIntro}</p>
+      <div className="m-auto w-full max-w-[980px] px-4 pb-24 pt-4 sm:px-8 sm:pt-8">
         <SynastryForm
           initialA={a ? { name: a.name, gender: a.gender, ...toParts(a), hour: String(a.hour) } : undefined}
           initialB={b ? { name: b.name, gender: b.gender, ...toParts(b), hour: String(b.hour) } : undefined}

@@ -80,7 +80,7 @@ export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   viewportFit: 'cover',
-  themeColor: '#F6F2E9',
+  themeColor: '#fff4df',
   colorScheme: 'light',
 };
 
@@ -91,7 +91,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const m = META[lang];
 
   return (
-    <html lang={m.htmlLang}>
+    <html lang={m.htmlLang} data-scroll-behavior="smooth">
       {/* App-shell：body 锁定视口高（100vh，支持的浏览器升级到 100dvh），
           各页面的滚动都发生在 main 内部 —— 对话再长也不会把页面越拖越长。
           用 supports 渐进增强，老浏览器回落 100vh；不用 env()/自定义属性，不会整条失效 */}

@@ -9,10 +9,11 @@
 
 import { useMemo, useState } from 'react';
 import DateSelects from './DateSelects';
-import { useHistory } from '@/lib/history';
-import { resolveForm, SHICHEN_NAMES } from '@/lib/birth';
+import { useHistory, shortLabel } from '@/lib/history';
+import { resolveForm, SHICHEN_NAMES, SHICHEN_RANGES } from '@/lib/birth';
 import { useLang } from '@/lib/lang';
 import { SITE_COPY } from '@/lib/siteCopy';
+import styles from './SynastryForm.module.css';
 
 export interface SynastryPerson {
   name: string;
@@ -64,9 +65,9 @@ export default function SynastryForm({ initialA, initialB }: SynastryFormProps) 
       history
         .map((e) => {
           const r = resolveForm(e.form);
-          return r.ok && r.resolved ? { id: e.id, label: e.label } : null;
+          return r.ok && r.resolved ? { id: e.id, label: e.label, short: shortLabel(e) } : null;
         })
-        .filter((x): x is { id: string; label: string } => !!x),
+        .filter((x) => x !== null),
     [history],
   );
 
@@ -90,7 +91,7 @@ export default function SynastryForm({ initialA, initialB }: SynastryFormProps) 
     set: (p: SynastryPerson) => void,
     prefix: 'a' | 'b',
   ) => (
-    <div className="grid gap-3 sm:grid-cols-2">
+    <div className="grid grid-cols-2 gap-2.5 sm:gap-4">
       <label className="block">
         <span className="field-label">{copy.formName}</span>
         <input
@@ -114,14 +115,15 @@ export default function SynastryForm({ initialA, initialB }: SynastryFormProps) 
           <option value="female">{copy.formFemale}</option>
         </select>
       </label>
-      <label className="block sm:col-span-2">
-        <span className="field-label">{copy.formBirthDate}</span>
+      <div className={styles.date}>
+        <label htmlFor={`${prefix}-birth`} className="field-label">{copy.formBirthDate}</label>
         <DateSelects
+          id={`${prefix}-birth`}
           value={{ year: person.year, month: person.month, day: person.day }}
           onChange={(v) => set({ ...person, year: v.year, month: v.month, day: v.day })}
         />
-      </label>
-      <label className="block">
+      </div>
+      <label className="col-span-2">
         <span className="field-label">{copy.formBirthHour}</span>
         <select
           name={`${prefix}h`}
@@ -132,7 +134,7 @@ export default function SynastryForm({ initialA, initialB }: SynastryFormProps) 
           <option value="" disabled>{copy.formSelect}</option>
           {SHICHEN_NAMES.map((s, i) => (
             <option key={s} value={i}>
-              {copy.shichenLabel(s)}
+              {copy.shichenLabel(s)} · {SHICHEN_RANGES[i]}
             </option>
           ))}
         </select>
@@ -141,26 +143,30 @@ export default function SynastryForm({ initialA, initialB }: SynastryFormProps) 
   );
 
   return (
-    <div className="space-y-6" data-synastry-form>
+    <div className={styles.form} lang={lang} data-synastry-form>
+      <header>
+        <h1><span className="charm" data-charm="love" aria-hidden="true" />{copy.synTitle}</h1>
+        <p>{copy.synIntro}</p>
+      </header>
       {(['a', 'b'] as const).map((prefix, idx) => {
         const person = prefix === 'a' ? a : b;
         const set = prefix === 'a' ? setA : setB;
         return (
-          <fieldset key={prefix} className="panel p-5">
-            <legend className="px-1 text-xs font-medium tracking-wide2 text-ink">
-              {idx === 0 ? copy.synPersonA : copy.synPersonB}
-            </legend>
+          <fieldset key={prefix} className={styles.person}>
+            <legend>{lang === 'zh' ? (idx === 0 ? '我的生辰' : '对方的生辰') : (idx === 0 ? copy.synPersonA : copy.synPersonB)}</legend>
             {candidates.length > 0 && (
-              <div className="mb-3 flex flex-wrap items-center gap-1.5">
-                <span className="text-2xs text-ink-3">{copy.formFromProfiles}</span>
+              <div className={styles.profiles}>
+                <span className="text-xs text-ink-2">{copy.formFromProfiles}</span>
                 {candidates.map((c) => (
                   <button
                     key={c.id}
+                    title={c.label}
+                    aria-label={c.label}
                     type="button"
                     onClick={() => fillFrom(set)(c.id)}
                     className="rounded-full border border-line bg-surface px-2 py-1 text-2xs leading-none text-ink-2 transition-colors hover:border-zhu hover:text-zhu focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu"
                   >
-                    {c.label}
+                    {c.short}
                   </button>
                 ))}
               </div>
@@ -173,11 +179,11 @@ export default function SynastryForm({ initialA, initialB }: SynastryFormProps) 
         type="button"
         onClick={submit}
         disabled={!complete(a) || !complete(b)}
-        className="btn-primary disabled:cursor-not-allowed disabled:opacity-45"
+        className={styles.submit}
       >
         {copy.formSubmit}
       </button>
-      <p className="mt-2 text-2xs leading-relaxed text-ink-3">
+      <p className="text-center">
         {copy.formNote}
       </p>
     </div>

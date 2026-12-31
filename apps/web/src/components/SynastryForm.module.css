@@ -1,0 +1,97 @@
+.form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  color: var(--comic-ink);
+}
+
+.form > * { grid-column: 1 / -1; }
+.form header { text-align: center; }
+.form h1 {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  font: 400 clamp(28px, 7vw, 38px)/1.15 var(--brush);
+  margin-bottom: 6px;
+}
+
+.form h1 span { width: 1.3em; transform: rotate(-7deg); }
+.form p { color: #685240; font-size: 13px; line-height: 1.6; text-wrap: balance; }
+
+.person {
+  min-width: 0;
+  border: 2px solid;
+  border-radius: 18px 14px 20px 14px / 12px 18px 14px 20px;
+  background: #fffaf0;
+  box-shadow: 3px 4px 0;
+  padding: 10px 14px 16px;
+}
+
+.person legend {
+  padding: 3px 14px;
+  background: #ffd377;
+  border: 2px solid;
+  border-radius: 12px 8px;
+  font: 400 20px/1.2 var(--brush);
+  transform: rotate(-2deg);
+}
+
+.person + .person legend { background: #ffb4a0; transform: rotate(2deg); }
+
+.person :global(.field-label) {
+  margin-bottom: 5px;
+  font-size: 14px;
+  font-weight: 600;
+  color: inherit;
+  letter-spacing: normal;
+}
+
+.person :is(input, select) {
+  min-width: 0;
+  min-height: 44px;
+  font-size: 16px;
+  padding: 7px 8px;
+  background: #fffef9;
+  border: 1.6px solid;
+  border-radius: 9px 12px 10px 8px;
+}
+
+.date { grid-column: 1 / -1; min-width: 0; }
+.date :is(input, select) { flex: 1 1 0; }
+.date input[type=text] { flex-grow: 1.5; }
+
+.profiles {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  margin-bottom: 10px;
+  padding: 4px;
+}
+
+.profiles > * { flex-shrink: 0; }
+.profiles button { min-height: 40px; max-width: 12em; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.submit {
+  width: min(100%, 420px);
+  justify-self: center;
+  margin-top: 6px;
+  padding: 10px;
+  font: 400 23px/1.2 var(--brush);
+  color: white;
+  background: #e74029;
+  border: 2px solid var(--comic-ink);
+  box-shadow: 2px 3px 0 var(--comic-ink);
+  border-radius: 18px 12px 22px 17px / 13px 18px 12px 16px;
+}
+
+.submit:disabled { cursor: not-allowed; background: #efd7be; color: #73513f; }
+.submit:enabled:hover { background: #ca351f; }
+.submit:enabled:active { transform: translate(2px, 3px); box-shadow: none; }
+.form:lang(en) :is(h1, legend, .submit) { font-family: Georgia, serif; font-weight: 700; }
+
+@media (min-width: 760px) {
+  .form { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+  .form .person { grid-column: auto; padding: 18px 24px 26px; }
+}

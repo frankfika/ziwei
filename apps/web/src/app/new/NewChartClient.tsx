@@ -11,10 +11,9 @@
  * 用户回来看到的是自己刚才填的内容 + 一句人话错误，而不是空表单。
  */
 
-import Link from 'next/link';
 import BirthForm from '@/components/BirthForm';
-import Seal from '@/components/Seal';
 import { FORM_COPY } from '@/lib/formCopy';
+import { parseChartTopic } from '@/lib/chartTopic';
 import { useLang } from '@/lib/lang';
 import { formatDate, type BirthErrorCode, type BirthFormState } from '@/lib/birth';
 
@@ -62,7 +61,7 @@ export default function NewChartClient({
   const [lang] = useLang();
   const copy = FORM_COPY[lang];
 
-  const code = ERROR_MAP[errorKey];
+  const code = Object.hasOwn(ERROR_MAP, errorKey) ? ERROR_MAP[errorKey] : undefined;
   const errorText = code
     ? copy.errors[code](
         code === 'invalid-date'
@@ -72,25 +71,11 @@ export default function NewChartClient({
     : '';
 
   return (
-    <div className="mx-auto w-full max-w-6xl px-5 py-8 sm:px-8 sm:py-12">
-      {/* 标题 + 朱砂印：与首页 hero / 开盘仪式的印同源，排盘是开盘仪式的入口 */}
-      <div className="mb-6 flex items-center gap-3">
-        <h1 className="font-serif text-[1.45rem] leading-snug text-ink sm:text-[1.6rem]">
-          {copy.pageTitle}
-        </h1>
-        <Seal />
-      </div>
-
-      <BirthForm indexedYears={indexedYears} initialForm={restoreForm(rawForm)} errorText={errorText} />
-
-      <p className="mt-4 text-xs text-ink-2">
-        <Link
-          href="/"
-          className="underline underline-offset-2 transition-colors hover:text-zhu focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu"
-        >
-          {copy.backLink}
-        </Link>
-      </p>
-    </div>
+    <BirthForm
+      indexedYears={indexedYears}
+      initialForm={restoreForm(rawForm)}
+      errorText={errorText}
+      topic={parseChartTopic(rawForm.topic)}
+    />
   );
 }

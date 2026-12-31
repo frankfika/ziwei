@@ -19,22 +19,22 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        // 宣纸底 —— 明亮国风：米白纸面、炭黑正文、靛青主色、朱砂只做四化点睛
-        paper: '#F6F2E9',
-        surface: '#FDFBF5',
-        'surface-2': '#EFE9DA', // 抬一层：详情 sheet、Ask 气泡
-        line: '#DDD4C0',
+        // 宣纸底 —— 米黄纸面、墨色正文、松绿辅助色
+        paper: '#FFF4DF',
+        surface: '#FFFCF3',
+        'surface-2': '#F7E9CF', // 抬一层：详情 sheet、Ask 气泡
+        line: '#D9C9AA',
         lineSoft: '#E9E2D1',
         ink: {
-          DEFAULT: '#2E2A23',
-          2: '#6E6656',
-          3: '#A2987F',
+          DEFAULT: '#271D15',
+          2: '#625442',
+          3: '#81735E',
         },
         zhu: {
-          DEFAULT: '#3D5A85', // 黛青主色：选中、焦点、链接
-          soft: '#E7ECF3',
-          deep: '#2F4869',
-          glow: 'rgba(61, 90, 133, 0.22)', // 选宫呼吸光
+          DEFAULT: '#235550', // 黛青主色：选中、焦点、链接
+          soft: '#DDEDE3',
+          deep: '#183F3A',
+          glow: 'rgba(35, 85, 80, 0.22)', // 选宫呼吸光
         },
         hua: {
           lu: '#3E8A58', // 化禄 · 绿

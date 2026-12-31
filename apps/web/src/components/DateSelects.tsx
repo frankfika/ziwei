@@ -28,7 +28,7 @@ export default function DateSelects({
   /** 有解读索引时把可覆盖年份传进来，选年处软限定 */
   yearMin?: number;
   yearMax?: number;
-  /** 挂在年输入框上的 id（label htmlFor 用） */
+  /** 年份输入框的 id，月、日控件分别添加 -month 和 -day 后缀 */
   id?: string;
 }) {
   const [lang] = useLang();
@@ -38,7 +38,7 @@ export default function DateSelects({
   const [clearedHint, setClearedHint] = useState<string | null>(null);
 
   const daysInMonth =
-    value.year && value.month &&
+    value.year.length === 4 && value.month &&
     Number(value.month) >= 1 && Number(value.month) <= 12
       ? new Date(Number(value.year), Number(value.month), 0).getDate()
       : 31;
@@ -64,7 +64,7 @@ export default function DateSelects({
             const year = e.target.value.replace(/\D/g, '');
             // 年份变了，已选的「日」可能超出新年份当月天数（闰年 2 月）
             const maxDay =
-              year && value.month
+              year.length === 4 && value.month
                 ? new Date(Number(year), Number(value.month), 0).getDate()
                 : 31;
             const dayOverflow = value.day && Number(value.day) > maxDay;
@@ -84,12 +84,13 @@ export default function DateSelects({
           ))}
         </datalist>
         <select
+          id={id ? `${id}-month` : undefined}
           aria-label={copy.ariaMonth}
           className={`${selectCls} w-20 shrink-0`}
           value={value.month}
           onChange={(e) => {
             const month = e.target.value;
-            const maxDay = month && value.year ? new Date(Number(value.year), Number(month), 0).getDate() : 31;
+            const maxDay = month && value.year.length === 4 ? new Date(Number(value.year), Number(month), 0).getDate() : 31;
             const dayOverflow = !!(value.day && Number(value.day) > maxDay);
             setClearedHint(dayOverflow && month ? copy.dayCleared(Number(month), maxDay) : null);
             onChange({
@@ -105,6 +106,7 @@ export default function DateSelects({
           ))}
         </select>
         <select
+          id={id ? `${id}-day` : undefined}
           aria-label={copy.ariaDay}
           className={`${selectCls} w-20 shrink-0`}
           value={value.day}

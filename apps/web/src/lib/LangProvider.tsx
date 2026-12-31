@@ -38,6 +38,10 @@ export function LangProvider({
 }) {
   const [lang, setLangState] = useState<Lang>(initialLang);
 
+  useEffect(() => {
+    document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+  }, [lang]);
+
   // 挂载后以本机偏好为准：这台机器上选过语言、但 cookie 是旧值的情况
   useEffect(() => {
     try {

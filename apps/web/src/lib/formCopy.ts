@@ -7,6 +7,7 @@
  */
 
 import type { Lang } from './quotaCopy';
+import type { ChartTopic } from './chartTopic';
 import type { BirthErrorCode, Gender } from './birth';
 import { GENDER_LABEL, GENDER_LABEL_EN } from './birth';
 
@@ -22,33 +23,31 @@ export interface FormCopy {
   // ── 提交 ──────────────────────────────────────────────
   submit: string;
   submitting: string;
-  /** 表单不完整时按钮上的字（默认） */
-  disabledDefault: string;
-  /** 缺年/月/日时按钮上的字 */
-  disabledDate: (parts: string) => string;
-  /** 日期非法（非空但无效）时按钮上的字 */
-  disabledDateFix: string;
-  /** 一切就绪时的提示 */
-  hintOk: string;
-  hintInvalidDate: string;
-  /** 缺项提示（parts 已是本地化的「年、月、日」） */
-  hintMissingParts: (parts: string) => string;
+  topicTitle: Record<ChartTopic, string>;
+  askDate: string;
+  askTime: string;
+  askMidnight: string;
+  ready: string;
+  dateReply: (month: number, day: number) => string;
+  timeReply: (hour: number) => string;
+  askName: string;
+  greet: (name: string) => string;
+  robot: string;
+  master: string;
+  steps: [string, string, string];
+  next: [string, string];
+  previous: string;
+  quick: string;
+  guided: string;
+  guest: string;
+  edit: (field: string) => string;
+  timeRequired: string;
   // ── 字段 ──────────────────────────────────────────────
   nameLabel: string;
   namePlaceholder: string;
   dateLabel: string;
-  /** 日期未填全时的行内报错 */
-  dateIncomplete: string;
-  /** 该年份暂无解读 */
   yearNotCovered: string;
-  /** 缺项的名称（年 / 月 / 日） */
-  partYear: string;
-  partMonth: string;
-  partDay: string;
-  /** 缺项的名称（时辰） */
   partTime: string;
-  /** 缺项列表的连接方式 */
-  joinParts: (parts: string[]) => string;
   // ── 时辰 ──────────────────────────────────────────────
   timeLabel: string;
   modeShichen: string;
@@ -81,25 +80,19 @@ export interface FormCopy {
   libraryClear: string;
   libraryClearConfirm: string;
   libraryEmpty: string;
-  librarySaved: (n: number) => string;
-  collapse: string;
-  expand: string;
   /** 档案行里的日期 */
   entryDate: (y: number, m: number, d: number) => string;
   /** 档案行里的时辰 */
   entryTimeShichen: (zh: string, en: string) => string;
   fillBack: (label: string) => string;
   fillBackTitle: string;
-  fillBackGlyph: string;
   /** 档案行上的「命盘」直达链接 */
   viewChart: string;
   viewChartTitle: string;
   rename: (label: string) => string;
   renameTitle: string;
-  renameGlyph: string;
   remove: (label: string) => string;
   removeTitle: string;
-  removeGlyph: string;
   renamePrompt: string;
   /** 回填成功的浮层提示 */
   filledBack: (label: string) => string;
@@ -130,64 +123,86 @@ export interface FormCopy {
 }
 
 const ZH: FormCopy = {
-  submit: '排 盘',
+  submit: '排出我的命盘',
   submitting: '排盘中…',
-  disabledDefault: '请先填完整生辰',
-  disabledDate: (parts) => `请先选择${parts}`,
-  disabledDateFix: '请修正出生日期',
-  hintOk: '提交后生成你的命盘与解读。',
-  hintInvalidDate: '请先填写有效的出生日期。',
-  hintMissingParts: (parts) => `请先选择出生${parts}，再排盘。`,
-  nameLabel: '姓名（可选）',
-  namePlaceholder: '仅用于显示，不影响排盘',
+  topicTitle: {
+    career: '先排张盘，看看事业',
+    love: '先排张盘，看看感情',
+    wealth: '先排张盘，看看财运',
+    liunian: '先排张盘，看看流年',
+  },
+  askDate: '你哪天出厂的？啊，出生的！',
+  dateReply: (m, d) => m === 2 && d === 29
+    ? '闰日！这天可得圈个大红圈！'
+    : `${m} 月 ${d} 日！蛋糕能分我一口吗？`,
+  askTime: '那天几点呀？我把钟都抱来了！',
+  askMidnight: '嘀嗒，嘀嗒，过没过午夜？',
+  timeReply: (hour) => [
+    '子时！和我一样是夜猫子？',
+    '丑时！我还在充电呢。',
+    '寅时！你比闹钟还早！',
+    '卯时！太阳刚要打卡。',
+    '辰时！赶上第一笼包子！',
+    '巳时！上午茶时间到！',
+    '午时！正好赶上开饭！',
+    '未时！我午睡的点儿。',
+    '申时！该吃点心啦！',
+    '酉时！我都闻到饭香了。',
+    '戌时！饭后散步去？',
+    '亥时！我该插充电线了。',
+  ][hour],
+  askName: '我给大师递个条儿，怎么称呼你？',
+  greet: (name) => `${name}，老夫的印章准备好啦！`,
+  ready: '小家伙写好了。来，开盘！',
+  robot: '小机器人',
+  master: '大师',
+  steps: ['生日', '时辰', '开盘'],
+  next: ['再报时辰', '记好了'],
+  previous: '上一步',
+  quick: '快速填写',
+  guided: '跟着小机器人填',
+  guest: '有缘人',
+  edit: (field) => `修改${field}`,
+  timeRequired: '请填写出生钟点',
+  nameLabel: '昵称（可选）',
+  namePlaceholder: '怎么称呼你？',
   dateLabel: '出生日期（公历）',
-  dateIncomplete: '请选择完整的公历出生日期。',
-  yearNotCovered: '这一年暂时没有解读 —— 仍可排盘看十二宫。',
-  partYear: '年',
-  partMonth: '月',
-  partDay: '日',
+  yearNotCovered: '这一年暂时没有解读，仍可排盘看十二宫。',
   partTime: '时辰',
-  joinParts: (parts) => parts.join('、'),
-  timeLabel: '出生时辰',
+  timeLabel: '出生时间',
   modeShichen: '按时辰',
   modeClock: '按钟点',
   shichenAria: '时辰',
   clockAria: '出生钟点',
-  shichenPlaceholder: '请选择时辰',
+  shichenPlaceholder: '选一个出生时间段',
   shichenOption: (zh, _en, range) => `${zh}时（${range}）`,
   shichen: (zh, _en) => `${zh}时`,
   ziQuestion: '子时跨零点，你出生在哪一段？',
   ziSame: '当日子时',
   ziSameHint: '00:00–00:59',
   ziNext: '晚子时',
-  ziNextHint: '23:00–23:59 · 按次日排盘',
+  ziNextHint: '23:00–23:59',
   chartDate: (y, m, d, shichen) => `将按 ${y} 年 ${m} 月 ${d} 日 ${shichen} 排盘`,
   chartDateLate: '（晚子时，已顺延到次日）',
   genderLabel: '性别',
   gender: { male: GENDER_LABEL.male, female: GENDER_LABEL.female },
   libraryTitle: '星册',
   libraryCount: (n) => `${n} 张`,
-  libraryNote: '只存在本机，不上传。',
+  libraryNote: '星册保存在此浏览器。',
   libraryFull: (n) => ` 最多存 ${n} 张，新存的会挤掉最早的一张。`,
   libraryClear: '清空',
   libraryClearConfirm: '清空全部已存命盘？',
-  libraryEmpty: '排过的盘会留在这',
-  librarySaved: (n) => `已存 ${n} 张`,
-  collapse: '收起',
-  expand: '展开',
+  libraryEmpty: '排过的命盘会收在这里，方便下次接着看。',
   entryDate: (y, m, d) => `${y}年${m}月${d}日`,
   entryTimeShichen: (zh, _en) => `${zh}时`,
   fillBack: (label) => `回填「${label}」到表单`,
   fillBackTitle: '回填到表单修改',
-  fillBackGlyph: '填',
   viewChart: '命盘',
   viewChartTitle: '直接查看这张命盘',
   rename: (label) => `重命名「${label}」`,
   renameTitle: '重命名',
-  renameGlyph: '名',
   remove: (label) => `删除「${label}」`,
   removeTitle: '删除',
-  removeGlyph: '×',
   renamePrompt: '给这张盘起个名字（如「妈妈的盘」）',
   filledBack: (label) => `已载入「${label}」，可修改后重新排盘`,
   overwriteConfirm: '表单里已有填写内容，载入这张盘会覆盖，继续？',
@@ -215,31 +230,59 @@ const ZH: FormCopy = {
     'missing-shichen': () => '请选择出生时辰',
   },
   pageTitle: '排一张新盘',
-  backLink: '← 回到命盘对话',
+  backLink: '← 返回首页',
 };
 
 const EN: FormCopy = {
-  submit: 'Cast chart',
+  submit: 'Cast my chart',
   submitting: 'Casting…',
-  disabledDefault: 'Fill in the full birth details',
-  disabledDate: (parts) => `Fill in ${parts}`,
-  disabledDateFix: 'Fix the date of birth',
-  hintOk: 'Submitting generates your chart and reading.',
-  hintInvalidDate: 'Please enter a valid date of birth.',
-  hintMissingParts: (parts) => `Fill in your ${parts} first, then cast the chart.`,
+  topicTitle: {
+    career: 'Your career chart',
+    love: 'Your love chart',
+    wealth: 'Your wealth chart',
+    liunian: 'Your annual chart',
+  },
+  askDate: 'When were you built? Oops, I mean born!',
+  dateReply: (m, d) => m === 2 && d === 29
+    ? 'Leap day! I’ll circle that one in red!'
+    : `${MONTH_EN[m - 1]} ${d}! Can I have a slice of cake?`,
+  askTime: 'What time was it? I brought a clock!',
+  askMidnight: 'Tick tock! Before or after midnight?',
+  timeReply: (hour) => [
+    'Zi! A night owl like me?',
+    'Chou! I’m still charging then.',
+    'Yin! Earlier than my alarm!',
+    'Mao! Time for sunrise.',
+    'Chen! Just in time for hot buns!',
+    'Si! Morning tea, anyone?',
+    'Wu! Right in time for lunch!',
+    'Wei! That’s my nap time.',
+    'Shen! Time for a snack.',
+    'You! I can smell dinner.',
+    'Xu! Fancy an evening walk?',
+    'Hai! Time to plug me in.',
+  ][hour],
+  askName: 'What name should I put on the note?',
+  greet: (name) => `My seal is ready, ${name}!`,
+  ready: 'All set! Let’s cast your chart.',
+  robot: 'Little robot',
+  master: 'Master',
+  steps: ['Date', 'Time', 'Chart'],
+  next: ['Add birth time', 'Continue'],
+  previous: 'Back',
+  quick: 'Quick form',
+  guided: 'Follow the robot',
+  guest: 'Friend',
+  edit: (field) => `Edit ${field}`,
+  timeRequired: 'Enter the time of birth',
   nameLabel: 'Name (optional)',
-  namePlaceholder: 'For display only — it does not affect the chart',
+  namePlaceholder: 'Nickname',
   dateLabel: 'Date of birth (Gregorian)',
-  dateIncomplete: 'Please pick a complete Gregorian date of birth.',
-  yearNotCovered: 'There is no reading for this year yet — you can still cast the chart and see the twelve palaces.',
-  partYear: 'year',
-  partMonth: 'month',
-  partDay: 'day',
+  yearNotCovered: 'No readings for this year yet. You can still cast a chart.',
   partTime: 'double-hour',
-  joinParts: (parts) => parts.join(', '),
-  timeLabel: 'Time of birth',
-  modeShichen: 'By double-hour',
-  modeClock: 'By clock time',
+  timeLabel: 'Birth time',
+  modeShichen: 'Two-hour slot',
+  modeClock: 'Clock',
   shichenAria: 'Double-hour',
   clockAria: 'Time of birth',
   shichenPlaceholder: 'Select the double-hour',
@@ -256,27 +299,21 @@ const EN: FormCopy = {
   gender: { male: GENDER_LABEL_EN.male, female: GENDER_LABEL_EN.female },
   libraryTitle: 'Chart library',
   libraryCount: (n) => `${n} saved`,
-  libraryNote: 'Kept on this device only — never uploaded.',
+  libraryNote: 'Your library is saved in this browser.',
   libraryFull: (n) => ` At most ${n} charts are kept; adding a new one drops the oldest.`,
   libraryClear: 'Clear',
   libraryClearConfirm: 'Clear all saved charts?',
   libraryEmpty: 'Charts you cast will show up here',
-  librarySaved: (n) => `Saved ${n}`,
-  collapse: 'Collapse',
-  expand: 'Expand',
   entryDate: (y, m, d) => `${y}-${p2(m)}-${p2(d)}`,
   entryTimeShichen: (zh, en) => `${zh}时 · ${en}`,
   fillBack: (label) => `Load “${label}” back into the form`,
   fillBackTitle: 'Load into the form to edit',
-  fillBackGlyph: 'Fill',
   viewChart: 'Chart',
   viewChartTitle: 'Open this chart directly',
   rename: (label) => `Rename “${label}”`,
   renameTitle: 'Rename',
-  renameGlyph: 'Edit',
   remove: (label) => `Delete “${label}”`,
   removeTitle: 'Delete',
-  removeGlyph: '×',
   renamePrompt: 'Name this chart (e.g. “Mom’s chart”)',
   filledBack: (label) => `Loaded “${label}” — edit it and cast again`,
   overwriteConfirm: 'The form has input already — loading this chart will overwrite it. Continue?',
@@ -304,7 +341,7 @@ const EN: FormCopy = {
     'missing-shichen': () => 'Please select the double-hour of birth',
   },
   pageTitle: 'Cast a new chart',
-  backLink: '← Back to the chart chat',
+  backLink: '← Back home',
 };
 
 export const FORM_COPY: Record<Lang, FormCopy> = { zh: ZH, en: EN };

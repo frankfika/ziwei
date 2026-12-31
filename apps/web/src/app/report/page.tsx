@@ -95,9 +95,11 @@ export default async function ReportPage({
     return { label, palace: natal?.name.replace('宫', '') ?? '—' };
   });
 
+  const originalDate = one(sp.bd);
+  const late = one(sp.late) === '1' && /^\d{4}-\d{2}-\d{2}$/.test(originalDate) ? `&late=1&bd=${originalDate}` : '';
   const query = `y=${year}&m=${month}&d=${day}&h=${hour}&g=${gender}${
     name ? `&n=${encodeURIComponent(name)}` : ''
-  }`;
+  }${late}`;
 
   const data: ReportData = {
     name,

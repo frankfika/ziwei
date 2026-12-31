@@ -10,6 +10,7 @@
  */
 import { redirect } from 'next/navigation';
 import { resolveChartDate, shichenFromClock } from '@ziwei/chart-engine';
+import { parseChartTopic, topicUrl } from '@/lib/chartTopic';
 
 function str(formData: FormData, key: string): string {
   const v = formData.get(key);
@@ -23,6 +24,8 @@ function pad(n: number): string {
 /** 把用户已填的内容原样带回 /new，配合 error 码恢复表单现场 */
 function backToForm(code: string, formData: FormData): never {
   const params = new URLSearchParams({ error: code });
+  const topic = parseChartTopic(formData.get('topic'));
+  if (topic) params.set('topic', topic);
   for (const key of [
     'name', 'year', 'month', 'day',
     'timeMode', 'shichen', 'ziVariant',
@@ -72,6 +75,7 @@ export async function startChart(formData: FormData): Promise<void> {
 
   if (timeMode === 'clock') {
     if (
+      !str(formData, 'clockHour') || !str(formData, 'clockMinute') ||
       !Number.isInteger(clockHour) || clockHour < 0 || clockHour > 23 ||
       !Number.isInteger(clockMinute) || clockMinute < 0 || clockMinute > 59
     ) {
@@ -118,5 +122,8 @@ export async function startChart(formData: FormData): Promise<void> {
     params.set('bd', `${year}-${pad(month)}-${pad(day)}`);
   }
 
-  redirect(`/chart?${params.toString()}`);
+  const chart = `/chart?${params.toString()}`;
+  const topic = parseChartTopic(formData.get('topic'));
+  // 首次开盘直接读总览。星册、分享等入口仍可直接看十二宫。
+  redirect(topic ? topicUrl(chart, topic) : `${chart}&view=reading`);
 }

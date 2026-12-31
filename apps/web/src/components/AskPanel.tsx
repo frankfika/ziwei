@@ -20,6 +20,12 @@ import { chartKey } from '@/lib/history';
 import { useAskThread, MAX_MESSAGES, type AskMessage } from '@/lib/askThreads';
 import { DURATION, motionStyle, preferredScrollBehavior } from '@/lib/motion';
 import Markdown from './Markdown';
+import ReadingProse from './ReadingProse';
+import { askPrompts } from '@/lib/askPrompts';
+import { DIMENSION_EN } from '@/lib/readingCopy';
+import chat from './Conversation.module.css';
+import { useDictation } from './useDictation';
+import answerStyles from './AskAnswer.module.css';
 import MiniChart from './MiniChart';
 import QuotaWall from './QuotaWall';
 import { getChatChart, type ChatChartPayload } from '@/app/chat-chart-action';
@@ -37,7 +43,7 @@ export interface AskPanelProps {
   providerConfigured?: boolean;
   /**
    * 页内追问种子（从解读维度/宫格「就此追问」进来）。
-   * id 去重：同一颗种子只消费一次；带 question 则自动提交，否则只做焦点并聚焦输入框。
+   * 点选建议或主动发送才会发起请求。
    */
   seed?: AskSeed;
   /** 意图芯片：替代默认推荐追问（首页对话主壳用） */
@@ -57,6 +63,8 @@ export interface AskPanelProps {
   aiReady?: boolean;
   /** 点 ⚙ 打开 AI 设置（面板由宿主页渲染） */
   onOpenConfig?: () => void;
+  onDismiss?: () => void;
+  visible?: boolean;
   /** 对话抽屉里宿主页的部分：档案切换 / 新建档案 / 合盘 / AI 状态 / 语言 */
   sheetExtra?: ReactNode;
 }
@@ -136,7 +144,7 @@ function daySepLabel(ts: number, lang: string, day: { today: string; yesterday: 
 const ASK_MARK_CLASS =
   'mr-1.5 inline-flex min-w-6 items-center justify-center rounded-sm bg-surface px-1.5 py-0.5 text-2xs text-zhu';
 
-/** 回答者身份行：紫圆「紫」字头像 + 名字 + 模型与来源（哪家的 Key）+ tiny 引用维度 */
+/** 依据和模型来源按需展开，给回答正文留出空间。 */
 function AnswerAvatar({
   cited,
   model,
@@ -148,46 +156,57 @@ function AnswerAvatar({
 }) {
   const [lang] = useLang();
   const copy = CHAT_COPY[lang];
+  const references = cited?.join(lang === 'en' ? ', ' : '、');
   return (
-    <p className="mb-1 flex items-center gap-1.5">
-      <span className="flex h-5 w-5 items-center justify-center rounded-full bg-zhu text-[10px] leading-none text-white">
-        {copy.answerGlyph}
-      </span>
-      <span className="text-2xs font-medium text-ink-2">{copy.botName}</span>
-      {model && (
-        <span className="text-2xs text-ink-2">
-          · {model}
-          {source === 'user' && copy.sourceUser}
-          {source === 'builtin' && copy.sourceBuiltin}
-        </span>
+    <div className={answerStyles.author}>
+      <div>
+        <span className="actor w-11" data-pose="master" aria-hidden="true" />
+        {lang === 'zh' ? '紫微大师' : copy.botName}
+      </div>
+      {(references || model) && (
+        <details>
+          <summary>
+            {lang === 'en' ? 'Details' : references ? '解读依据' : '回答信息'}
+          </summary>
+          {references && <p>{copy.citedLabel}{references}</p>}
+          {model && (
+            <p>
+              {model}
+              {source === 'user' && copy.sourceUser}
+              {source === 'builtin' && copy.sourceBuiltin}
+            </p>
+          )}
+        </details>
       )}
-      {cited && cited.length > 0 && (
-        <span className="text-2xs text-ink-2">{copy.citedBrief(cited.join(lang === 'en' ? ', ' : '、'))}</span>
-      )}
-    </p>
+    </div>
   );
 }
 
-/** 「正在思考」的实时思维链：只用于等待期进度展示，正文开始流出后让位，不进线程、不持久化 */
-function ThinkingBlock({ text, note }: { text: string; note: string }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    ref.current?.scrollTo({ top: ref.current.scrollHeight });
-  }, [text]);
+/** 流式输出和归档消息共用段落、字号和行宽，完成时正文不跳动。 */
+function AnswerBody({ text, folded, streaming }: { text: string; folded?: boolean; streaming?: boolean }) {
   return (
-    <div className="rounded-2xl rounded-tl-sm border border-lineSoft bg-surface-2 px-4 py-2.5" role="status">
-      <p className="mb-1 flex items-center gap-1.5 text-2xs text-ink-3">
-        <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-zhu/70 motion-reduce:animate-none" aria-hidden="true" />
-        {note}
-      </p>
-      <div
-        ref={ref}
-        aria-hidden="true"
-        className="max-h-32 overflow-y-auto whitespace-pre-wrap text-2xs leading-relaxed text-ink-3 [scrollbar-width:thin]"
-      >
-        {text}
-      </div>
+    <div
+      className={answerStyles.body}
+      data-folded={folded || undefined}
+      data-ask-answer={streaming ? undefined : ''}
+      aria-busy={streaming}
+    >
+      <ReadingProse value={text} />
     </div>
+  );
+}
+
+/** 等待时只展示进度，不把模型的思考文本送入页面。 */
+function ThinkingBlock({ thinking }: { thinking: boolean }) {
+  const [lang] = useLang();
+  return (
+    <p className={answerStyles.waiting} role="status">
+      <span className="reaction w-14" data-mood={thinking ? 'inspect' : 'listen'} aria-hidden="true" />
+      {lang === 'zh'
+        ? (thinking ? '大师正捋着胡子琢磨呢' : '让我瞧瞧你的命盘')
+        : (thinking ? 'Thinking it through' : 'Checking your chart')}
+      <span className={answerStyles.dots} aria-hidden="true"><i /><i /><i /></span>
+    </p>
   );
 }
 
@@ -273,6 +292,11 @@ function MessageVerification({ suspects, isLatest }: { suspects: string[]; isLat
   return isLatest ? <span className="sr-only" data-ask-verification="clean" /> : null;
 }
 
+/** 兼容旧版把默认问题的前 14 个字存为标题的会话，不改动本地记录。 */
+function topicName(title: string) {
+  return /^刚读完「([^」]+)」，能/.exec(title)?.[1] ?? title;
+}
+
 export default function AskPanel({
   year,
   month,
@@ -289,11 +313,14 @@ export default function AskPanel({
   chartHref,
   aiReady = true,
   onOpenConfig,
+  onDismiss,
+  visible = true,
   sheetExtra,
 }: AskPanelProps) {
   const identity = chartKey({ year, month, day, hour, gender });
   const {
     messages,
+    loaded,
     append,
     threads,
     archived,
@@ -319,13 +346,14 @@ export default function AskPanel({
   const labelOf = (p: AskQuickPrompt) => (lang === 'en' && p.labelEn ? p.labelEn : p.label);
   /** 话题题名：建档用中文 label 作稳定键，展示时按语言取译名 */
   const topicTitle = (t: { title: string }) => {
-    const hit = presets.find((x) => x.label === t.title);
-    return hit ? labelOf(hit) : t.title;
+    const name = topicName(t.title);
+    const hit = presets.find((x) => x.label === name);
+    return hit ? labelOf(hit) : name;
   };
   const [transient, setTransient] = useState<Transient | null>(null);
   const [pendingQuestion, setPendingQuestion] = useState<string | null>(null);
-  /** 正在流式生成的回答（还没进线程）；thinking = 模型思考过程，只作等待期进度展示 */
-  const [stream, setStream] = useState<{ question: string; text: string; thinking: string } | null>(null);
+  /** 仅保留等待状态，无需缓存推理文本。 */
+  const [stream, setStream] = useState<{ text: string; thinking: boolean } | null>(null);
 
   // ── 长会话：渐进渲染 ──────────────────────────────────────
   /** 首屏只渲染最近 N 条，顶部「显示更早」按页往前翻（长会话不全量进 DOM） */
@@ -391,10 +419,15 @@ export default function AskPanel({
 
   /** 用户点名切换一段旧对话 */
   const handleSelectThread = (id: string) => {
+    setFocus(null);
+    setTransient(null);
+    stickRef.current = true;
     selectThread(id);
   };
   /** 新对话：空白草稿，发第一条时落库 */
   const handleNewThread = () => {
+    setFocus(null);
+    setTransient(null);
     newThread();
   };
   const [expanded, setExpanded] = useState(true);
@@ -409,13 +442,14 @@ export default function AskPanel({
       return !v;
     });
   };
-  /** 下一条问题的页内焦点（维度/宫位），发出即清 */
-  const [focus, setFocus] = useState<{ dimension?: string; palace?: string } | null>(null);
+  /** 同一话题内的后续问题也保留原来的宫位或运限。 */
+  const [focus, setFocus] = useState<AskSeed | null>(seed ?? null);
   const [pending, startTransition] = useTransition();
   const resultId = useId();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const lastMessageRef = useRef<HTMLDivElement>(null);
-  const prevCountRef = useRef(0);
+  const pendingRef = useRef<HTMLDivElement>(null);
+  const drafts = useRef(new Map<string, string>());
   const consumedSeedRef = useRef<number | null>(null);
   /** 聊天滚动容器：流式输出时跟滚用 */
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -438,23 +472,37 @@ export default function AskPanel({
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
   const activeThread = threads.find((t) => t.id === activeId) ?? null;
-  const headerTitle = activeThread ? topicTitle(activeThread) : copy.newChatTitle;
+  const heading = focus?.label
+    ? (lang === 'en' ? DIMENSION_EN[focus.dimension ?? ''] ?? topicTitle({ title: focus.label }) : focus.label)
+    : activeThread ? topicTitle(activeThread) : subjectName;
+  const zh = lang === 'zh';
+  const voice = useDictation(zh, bare && visible && !sheetOpen
+    ? JSON.stringify([identity, activeId, focus?.label, seed?.id]) : null, transcript => {
+    setQuestion(draft => draft + (draft && !zh ? ' ' : '') + transcript);
+  });
+  const micLabel = voice.active ? (zh ? '结束听写' : 'Stop dictation') : (zh ? '语音输入' : 'Dictate');
+  const tooLong = question.length > 2000;
+  const inputText = voice.preview ? question + (!zh && question ? ' ' : '') + voice.preview : question;
 
 
-  // 输入框随内容长高（上限约 6 行，再多内部滚动），长问题也能一直看到自己正在打的字。
-  // 多行时把胶囊圆角换成小圆角：9999px 大圆角在高的框上会把文字裁出弧形边缘。
-  const [inputTall, setInputTall] = useState(false);
+  // 键盘出现后也给正文留出空间，长草稿在输入框内滚动。
   useEffect(() => {
     const el = textareaRef.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    const h = Math.min(el.scrollHeight, 168);
-    el.style.height = `${h}px`;
-    const overflowing = el.scrollHeight > 168;
-    el.style.overflowY = overflowing ? 'auto' : 'hidden';
-    if (overflowing) el.scrollTop = el.scrollHeight;
-    setInputTall(h > 64);
-  }, [question, expanded]);
+    if (!visible || !el) return;
+    function resize() {
+      if (!el || !el.clientWidth) return;
+      const maxHeight = Math.min(116, Math.max(44, (window.visualViewport?.height ?? innerHeight) * .23));
+      el.style.height = 'auto';
+      el.style.height = Math.min(el.scrollHeight, maxHeight) + 'px';
+      el.style.overflowY = el.scrollHeight > maxHeight ? 'auto' : 'hidden';
+    }
+    const frame = requestAnimationFrame(resize);
+    window.visualViewport?.addEventListener('resize', resize);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.visualViewport?.removeEventListener('resize', resize);
+    };
+  }, [inputText, visible, expanded]);
 
   useEffect(() => {
     function expandFromHash() {
@@ -481,58 +529,60 @@ export default function AskPanel({
     };
   }, [embedChart, miniChart, year, month, day, hour, gender]);
 
-  // 页内追问种子：消费一次。带问题自动提交，否则只做焦点并聚焦输入框
+  // 切换文章时找回对应会话。尚未发送的内容只存内存，不把其他主题的草稿带过来。
   useEffect(() => {
-    if (!seed || seed.id === consumedSeedRef.current) return;
-    consumedSeedRef.current = seed.id;
-    setExpanded(true);
-    if (seed.dimension || seed.palace) {
-      setFocus({ dimension: seed.dimension, palace: seed.palace });
+    if (!visible) {
+      setSheetOpen(false);
+      return;
     }
-    if (seed.question) {
-      submit(
-        seed.question,
-        seed.dimension || seed.time ? { dimension: seed.dimension, time: seed.time } : undefined,
-      );
-    } else {
-      window.requestAnimationFrame(() => textareaRef.current?.focus());
+    if (!loaded || pending || queuedText || !onDismiss || consumedSeedRef.current === (seed?.id ?? 0)) return;
+    consumedSeedRef.current = seed?.id ?? 0;
+    const title = seed?.label ?? '';
+    if (title !== (focus?.label ?? '')) {
+      drafts.current.set(focus?.label ?? '', question);
+      setQuestion(drafts.current.get(title) ?? '');
+      setTransient(null);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- submit 逐渲染闭包，只响应 seed 变化
-  }, [seed]);
+    setFocus(seed ?? null);
+    const thread = threads.find(t => topicName(t.title) === title);
+    if (thread && thread.id !== activeId) {
+      stickRef.current = true;
+      selectThread(thread.id);
+    } else if (title && !thread && activeId && activeId !== '__draft__') newThread();
+  }, [visible, pending, queuedText, loaded, onDismiss, seed, focus, threads, activeId, newThread, selectThread, question]);
 
-  // 新回答进线程后跟随：block: 'nearest' 只做最小滚动，不会把整页往下推
-  useEffect(() => {
-    if (messages.length > prevCountRef.current) {
-      lastMessageRef.current?.scrollIntoView({
-        behavior: preferredScrollBehavior(),
-        block: 'nearest',
-      });
-    }
-    prevCountRef.current = messages.length;
-  }, [messages.length]);
-
-  // 流式输出跟随滚动（粘底模式）：只要用户没有手动上翻，回答写到哪就跟到哪；
-  // 一旦用户往上翻看历史就不再打扰，拉回底部后恢复跟随
+  // 一次只跟到当前提问的开头。长回复生成时，读者可以停在第一段。
   const stickRef = useRef(true);
+  const latestId = messages.at(-1)?.id;
   useEffect(() => {
     const el = scrollRef.current;
-    if (!el) return;
+    if (!el || !visible) return;
     const onScroll = () => {
-      const gap = el.scrollHeight - (el.scrollTop + el.clientHeight);
+      const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
       stickRef.current = gap < 40;
-      // 上翻超过约一屏：浮出「回到底部」
       setShowJump(gap > 240);
     };
     el.addEventListener('scroll', onScroll, { passive: true });
     return () => el.removeEventListener('scroll', onScroll);
-  }, [bare, expanded]);
+  }, [bare, visible]);
 
-  // 流式输出时跟随滚动
   useEffect(() => {
-    const el = scrollRef.current;
-    if (!el || !stream || !stickRef.current) return;
-    el.scrollTop = el.scrollHeight;
-  }, [stream]);
+    if (!visible) return;
+    const frame = requestAnimationFrame(() => {
+      const el = scrollRef.current;
+      const turn = pendingRef.current ?? lastMessageRef.current;
+      if (!el) return;
+      if (transient) el.scrollTop = el.scrollHeight;
+      if (!turn || transient) {
+        setShowJump(false);
+        return;
+      }
+      const top = el.scrollTop + turn.getBoundingClientRect().top - el.getBoundingClientRect().top - 16;
+      if (stickRef.current) el.scrollTop = Math.min(top, el.scrollHeight);
+      setShowJump(el.scrollHeight - el.scrollTop - el.clientHeight > 240);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [pendingQuestion, latestId, stream, transient, visible]);
 
   /** 话题即对话：点话题芯片 = 切到（或新建）这个话题的专属对话再发问。
       例外：刚从「新对话」落到草稿态时，即使这个话题聊过也另起一条 —— 不然点了「新对话」
@@ -562,6 +612,8 @@ export default function AskPanel({
   ) {
     const text = q.trim();
     if (!text) return;
+    if (voice.active) voice.cancel();
+    else voice.clear();
 
     // 回答还没结束时又点了发送 —— 排队，这条结束后自动发出（占位符承诺过"可以先把下一句打好"）
     if (busyRef.current) {
@@ -576,7 +628,7 @@ export default function AskPanel({
     busyRef.current = true;
     stickRef.current = true; // 新问题从头跟滚
 
-    setQuestion('');
+    if (q === question) setQuestion('');
     setTransient(null);
     setPendingQuestion(text);
     setExpanded(true);
@@ -600,11 +652,10 @@ export default function AskPanel({
     const effectiveFocus = chipFocus ?? focus;
     if (effectiveFocus?.dimension) fd.set('dimension', effectiveFocus.dimension);
     if (effectiveFocus?.palace) fd.set('palace', effectiveFocus.palace);
-    if (chipFocus?.time) {
-      fd.set('time', chipFocus.time);
-      if (chipFocus.time === 'liunian') fd.set('targetYear', String(new Date().getFullYear()));
+    if (effectiveFocus?.time) {
+      fd.set('time', effectiveFocus.time);
+      if (effectiveFocus.time === 'liunian') fd.set('targetYear', String(new Date().getFullYear()));
     }
-    setFocus(null);
     fd.set(
       'turns',
       JSON.stringify(
@@ -620,16 +671,10 @@ export default function AskPanel({
         await streamAsk(fd, {
           onDelta: (t) =>
             setStream((s) => ({
-              question: text,
               text: (s?.text ?? '') + t,
-              thinking: s?.thinking ?? '',
+              thinking: s?.thinking ?? false,
             })),
-          onThinking: (t) =>
-            setStream((s) => ({
-              question: text,
-              text: s?.text ?? '',
-              thinking: (s?.thinking ?? '') + t,
-            })),
+          onThinking: () => setStream(s => s ?? { text: '', thinking: true }),
           onDone: (p) => {
             // 空正文不落库（服务端已自动加重试，走到这里说明兜底也失效了）
             if (!p.answer.trim()) {
@@ -650,7 +695,7 @@ export default function AskPanel({
                 ...(p.model ? { model: p.model } : {}),
                 ...(p.source ? { source: p.source } : {}),
               },
-              topic,
+              topic ?? focus?.label,
             );
             setStream(null);
           },
@@ -686,20 +731,20 @@ export default function AskPanel({
         setPendingQuestion(null);
         setStream(null);
         busyRef.current = false;
-        // 有排队的下一条 —— 自动发出
-        const queued = queuedRef.current;
-        queuedRef.current = null;
-        if (queued) {
-          setQueuedText(null);
-          submit(queued);
-        }
       }
     });
   }
 
-  if (!available) return null;
+  // 等上一条真正写入会话后再发送，确保追问能带上刚收到的回答。
+  useEffect(() => {
+    if (pending || !queuedText || !queuedRef.current) return;
+    queuedRef.current = null;
+    setQueuedText(null);
+    if (transient) setQuestion(draft => [queuedText, draft].filter(Boolean).join('\n'));
+    else submit(queuedText);
+  }, [pending, queuedText, transient]);
 
-  const latestId = messages.length > 0 ? messages[messages.length - 1].id : null;
+  if (!available) return null;
 
   // 深度思考开关：低频设置，收在对话抽屉里
   const deepThinkChip = (
@@ -785,7 +830,7 @@ export default function AskPanel({
       <div
         id="ask-panel-content"
         hidden={!bare && !expanded}
-        className={bare ? 'chat-stage relative flex min-h-0 flex-1 flex-col' : 'panel relative p-5 sm:p-6'}
+        className={bare ? chat.stage : 'panel relative p-5 sm:p-6'}
       >
         {!providerConfigured && !bare && (
           <div
@@ -809,62 +854,68 @@ export default function AskPanel({
           </div>
         )}
 
-        {/* 会话头：整页唯一钉住的行 —— 标题点开对话抽屉，右侧命盘 + AI 设置 */}
         {bare && (
-          <div className="relative mb-1 flex shrink-0 items-center gap-2.5 pb-1.5">
-            <button
-              type="button"
-              onClick={() => setSheetOpen((v) => !v)}
-              aria-expanded={sheetOpen}
-              className="group flex min-w-0 flex-1 items-baseline gap-1.5 text-left"
-            >
-              <span className="min-w-0 truncate font-serif text-[0.95rem] text-ink">{headerTitle}</span>
-              {subjectName && (
-                <span className="min-w-0 shrink text-xs text-ink-2">· {subjectName}</span>
-              )}
-              <span aria-hidden="true" className="shrink-0 text-2xs text-ink-3">⌄</span>
+          <div className={chat.bar} onKeyDown={event => {
+            if (event.key === 'Escape' && sheetOpen) {
+              event.preventDefault();
+              setSheetOpen(false);
+            }
+          }}>
+            <button type="button" className={chat.history} disabled={pending} onClick={() => setSheetOpen(v => !v)}
+              aria-haspopup="dialog" aria-expanded={sheetOpen} aria-label={copy.manageAria} title={copy.manageAria}>
+              <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M3 4v6h6M3.4 10A9 9 0 1 1 4 16M12 7v5l3 2"/>
+              </svg>
+              <strong>{zh ? '问大师' : 'Ask'}</strong>
+              {heading && <span>· {heading}</span>}
             </button>
-            {chartHref && (
-              <Link
-                href={chartHref}
-                className="shrink-0 text-xs text-zhu underline underline-offset-2 transition-colors hover:text-zhu-deep focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu"
-              >
-                {copy.chartLink}
-              </Link>
+            {showJump && (
+              <button type="button" onClick={jumpToBottom} aria-label={copy.backToBottom}
+                title={copy.backToBottom} className={chat.icon}>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                  <path d="M12 3v13m-6-6 6 6 6-6M5 21h14"/>
+                </svg>
+              </button>
             )}
+            {chartHref && <Link href={chartHref}>{copy.chartLink}</Link>}
             {onOpenConfig && (
-              <button
-                type="button"
-                onClick={onOpenConfig}
-                aria-label={copy.aiSettings}
-                title={copy.openAiSettingsTitle}
-                className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-sm leading-none text-ink-2 transition-colors hover:border-zhu focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu"
-              >
-                ⚙
-                {!aiReady && (
-                  <span aria-hidden="true" className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-danger" />
-                )}
+              <button type="button" onClick={onOpenConfig} aria-label={copy.aiSettings}
+                title={copy.openAiSettingsTitle} className={chat.icon}>
+                <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+                  <path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.6"/><circle cx="15" cy="17" r="2.6"/>
+                </svg>
+                {!aiReady && <span aria-hidden="true" className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-danger" />}
+              </button>
+            )}
+            {onDismiss && (
+              <button className={chat.icon} type="button" onClick={onDismiss} aria-label={copy.closeAskAria} data-dismiss-ask>
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" aria-hidden="true"><path d="m5 5 14 14M5 19 19 5"/></svg>
               </button>
             )}
 
-            {/* 对话抽屉：话题列表 / 新话题 / 宿主页内容（档案、AI 状态）。
-                手机端贴底滑出，桌面端挂在标题下方 */}
+            {/* 对话管理跟随面板，独立滚动。 */}
             {sheetOpen && (
               <>
                 <button
                   type="button"
-                  aria-label={copy.closeSheetAria}
+                  tabIndex={-1} aria-hidden="true"
                   onClick={() => setSheetOpen(false)}
-                  className="fixed inset-0 z-20 cursor-default bg-ink/25"
+                  className="absolute inset-0 z-20 cursor-default rounded-xl bg-ink/25"
                 />
                 <div
                   role="dialog"
                   aria-label={copy.manageAria}
-                  className="absolute inset-x-0 top-full z-30 mt-1.5 max-h-[72dvh] overflow-y-auto rounded-xl border border-line bg-surface p-3.5 shadow-[0_12px_40px_rgba(28,35,51,0.18)] max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:top-auto max-sm:mt-0 max-sm:rounded-b-none max-sm:rounded-t-2xl max-sm:pb-[max(env(safe-area-inset-bottom),12px)]"
+                  className={chat.menu}
                 >
                   {/* ① 对话：当前盘下的所有话题 */}
                   <section aria-label={copy.conversationsOf()}>
-                    <p className="mb-1 px-1 text-2xs text-ink-3">{copy.conversationsOf(subjectName)}</p>
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="truncate px-1 font-semibold">{copy.conversationsOf(subjectName)}</h3>
+                      <button type="button" aria-label={copy.closeSheetAria} className={chat.icon}
+                        onClick={() => setSheetOpen(false)}>
+                        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="m5 5 14 14M5 19 19 5"/></svg>
+                      </button>
+                    </div>
                     {threads.length === 0 ? (
                       <p className="px-1 text-2xs leading-relaxed text-ink-3">
                         {copy.noConversationsHint}
@@ -1083,49 +1134,35 @@ export default function AskPanel({
           ref={bare ? scrollRef : undefined}
           aria-live="polite"
           aria-busy={pending}
-          className={bare ? 'flex min-h-0 flex-1 flex-col overflow-y-auto' : undefined}
+          className={bare ? chat.feed : undefined}
+          data-ask-feed
         >
-          {/* 空态引导卡片只属于「全新对话」：历史折叠后 visibleMessages 也是空，
-              但那是聊天记录被收起来，不是没聊过 —— 再渲染引导卡会和折叠条打架 */}
           {messages.length === 0 && !pending && !transient && bare && (
-            /* 空态就是「引导」：不给一排灰字链接，直接给几张能点的卡片 ——
-               没人会主动提问，就让人点一下就有回答 */
-            <div className="flex flex-1 flex-col justify-center gap-4" role="status">
-              <div className="text-center">
-                <p aria-hidden="true" className="mb-1.5 font-serif text-lg text-zhu/70">
-                  ✦
-                </p>
-                <p className="font-serif text-[1.15rem] text-ink">{copy.emptyTitle(subjectName)}</p>
-                <p className="mx-auto mt-1.5 max-w-xl text-xs leading-relaxed text-ink-2">
-                  {copy.emptySub}
-                </p>
+            <div className={chat.welcome} data-typing={question.trim() ? true : undefined} data-ask-welcome>
+              <div className={chat.greeting}>
+                <span className="reaction" data-mood="listen" aria-hidden="true" />
+                <h3 lang={lang}>{zh ? '你说，我听着呢！' : 'What’s on your mind?'}</h3>
               </div>
-              <div className="grid gap-2.5 sm:grid-cols-2">
-                {presets
-                  .filter((p) => p.featured)
-                  .map((p) => (
-                    <button
-                      key={p.question}
-                      type="button"
-                      disabled={pending}
-                      onClick={() =>
-                        submitInTopic(
-                          p.label,
-                          p.question,
-                          p.dimension || p.time
-                            ? { dimension: p.dimension, time: p.time }
-                            : undefined,
-                        )
-                      }
-                      className="flex flex-col items-start gap-0.5 rounded-xl border border-line bg-surface px-4 py-3 text-left transition-all hover:border-zhu hover:shadow-[0_2px_10px_rgba(28,35,51,0.06)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <span className="text-sm font-medium text-ink">{labelOf(p)}</span>
-                      <span className="text-2xs text-ink-2">
-                        {lang === 'en' && p.hintEn ? p.hintEn : p.hint}
-                      </span>
-                    </button>
-                  ))}
-              </div>
+              {!question.trim() && (focus
+                ? askPrompts(focus, lang).map(question => ({ question, send: () => submit(question) }))
+                : presets.filter(p => !quickPrompts || p.featured).slice(0, 3).map(p => {
+                    const prompt = zh ? p.question.split('？')[0] + '？' : p.hintEn ?? labelOf(p);
+                    return { question: prompt, send: () => submitInTopic(p.label, prompt, p) };
+                  })
+              ).map(({question: prompt, send}) => (
+                <button key={prompt} type="button" className={chat.prompt} data-ask-prompt
+                  onClick={send} aria-label={copy.send + ' · ' + prompt}>
+                  {prompt}
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M4 12h15m-6-6 6 6-6 6"/>
+                  </svg>
+                </button>
+              ))}
+              {!aiReady && onOpenConfig && (
+                <button className={chat.noAI} type="button" onClick={onOpenConfig}>
+                  {zh ? '请先设置 AI，再开始对话' : 'Set up AI to start a conversation'}
+                </button>
+              )}
             </div>
           )}
           {messages.length === 0 && !pending && !transient && !bare && (
@@ -1154,20 +1191,7 @@ export default function AskPanel({
             </div>
           )}
 
-          {/* mt-auto：内容少时把对话压到输入框上方（贴底），内容多了照常内部滚动 */}
-          <div className={bare ? 'mt-auto space-y-5' : 'space-y-5'}>
-            {/* 话题题头：像签纸一样安静地标注这段对话是谁 */}
-            {bare && activeThread && shownMessages.length > 0 && (
-              <p className="pb-1 text-center font-serif text-2xs tracking-[0.25em] text-ink-3">
-                {topicTitle(activeThread)}
-                <span className="mx-1.5 tracking-normal">·</span>
-                {copy.captionStarted}{' '}
-                {new Date(activeThread.createdAt).toLocaleDateString(
-                  lang === 'en' ? 'en-US' : 'zh-CN',
-                  { month: 'long', day: 'numeric' },
-                )}
-              </p>
-            )}
+          <div className="space-y-5">
             {messages.length >= MAX_MESSAGES && (
               <p className="rounded-lg border border-lineSoft bg-surface/70 px-3 py-2 text-2xs leading-relaxed text-ink-3">
                 {copy.maxNotice(MAX_MESSAGES)}
@@ -1201,15 +1225,16 @@ export default function AskPanel({
                 <button
                   type="button"
                   onClick={() => toggleFold(m.id)}
-                  className="mt-1.5 text-2xs text-ink-2 underline underline-offset-2 transition-colors hover:text-zhu focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu"
+                  aria-expanded={!folded}
+                  className={bare ? answerStyles.action : 'mt-1.5 text-2xs text-ink-2 underline underline-offset-2 transition-colors hover:text-zhu focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu'}
                 >
                   {folded ? copy.expandAnswer : copy.collapseAnswer}
                 </button>
               ) : null;
-              const sepEl = daySep ? (
+              const sepEl = daySep && (!bare || mi > 0) ? (
                 <p
                   key={`sep-${m.id}`}
-                  className="pt-2 text-center text-2xs tracking-wide2 text-ink-3"
+                  className="pt-2 text-center text-xs text-ink-2"
                   aria-hidden="true"
                 >
                   — {daySep} —
@@ -1221,58 +1246,43 @@ export default function AskPanel({
                     {sepEl}
                     <div
                       ref={isLatest ? lastMessageRef : undefined}
-                      className="space-y-1.5"
+                      className={`${answerStyles.turn} font-sans`}
                       {...(isLatest ? { 'data-ask-state': 'ok' } : {})}
                     >
-                    <p className="text-right">
-                      <span className="inline-block max-w-[85%] rounded-2xl rounded-br-sm bg-[linear-gradient(180deg,rgba(61,90,133,0.97),rgba(61,90,133,0.86))] px-3.5 py-2.5 text-left text-[13px] leading-relaxed text-white shadow-[0_2px_10px_rgba(61,90,133,0.16)]">
-                        {m.question}
-                      </span>
-                    </p>
-                    <div className="max-w-[95%]">
-                      <AnswerAvatar cited={m.cited} model={m.model} source={m.source} />
-                      <div className={folded ? 'relative max-h-44 overflow-hidden' : undefined}>
-                        <div
-                          className="rounded-2xl rounded-tl-sm border border-lineSoft bg-surface-2 px-4 py-3 font-serif text-[15px] leading-[1.9] text-ink shadow-[0_1px_4px_rgba(28,35,51,0.04)] [&_p:first-of-type]:mt-0 [&_p:last-of-type]:mb-0"
-                          data-ask-answer=""
-                        >
-                          <Markdown text={m.answer} />
-                        </div>
-                        {folded && (
-                          <div
-                            aria-hidden="true"
-                            className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-surface-2 to-transparent"
-                          />
-                        )}
+                      <p className={answerStyles.question}>{m.question}</p>
+                      <div className={answerStyles.answer}>
+                        <AnswerAvatar cited={m.cited} model={m.model} source={m.source} />
+                        <AnswerBody text={m.answer} folded={folded} />
+                        {foldToggle}
+                        <MessageVerification suspects={m.suspects} isLatest={isLatest} />
                       </div>
-                      {foldToggle}
-                    </div>
-                    <MessageVerification suspects={m.suspects} isLatest={isLatest} />
-                    {embedChart && miniChart && (
-                      chartOpenFor === m.id ? (
-                        <div>
-                          <MiniChart chart={miniChart} layer={chartLayer} onLayerChange={setChartLayer} />
+                      {embedChart && miniChart && (
+                        chartOpenFor === m.id ? (
+                          <div className="mt-3">
+                            <MiniChart chart={miniChart} layer={chartLayer} onLayerChange={setChartLayer} />
+                            <button
+                              type="button"
+                              onClick={() => setChartOpenFor(null)}
+                              className={answerStyles.action}
+                              aria-expanded="true"
+                            >
+                              {copy.collapseChart}
+                            </button>
+                          </div>
+                        ) : (
                           <button
                             type="button"
-                            onClick={() => setChartOpenFor(null)}
-                            className="mt-1.5 text-2xs text-ink-2 underline underline-offset-2 transition-colors hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu"
+                            onClick={() => {
+                              setChartOpenFor(m.id);
+                              setChartLayer('natal');
+                            }}
+                            className={answerStyles.action}
+                            aria-expanded="false"
                           >
-                            {copy.collapseChart}
+                            {copy.viewChartInChat}
                           </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setChartOpenFor(m.id);
-                            setChartLayer('natal');
-                          }}
-                          className="text-2xs text-ink-2 underline underline-offset-2 transition-colors hover:text-zhu focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu"
-                        >
-                          {copy.viewChartInChat}
-                        </button>
-                      )
-                    )}
+                        )
+                      )}
                     </div>
                   </Fragment>
                 );
@@ -1347,81 +1357,25 @@ export default function AskPanel({
             })}
           </div>
 
-          {pending && pendingQuestion && (bare ? (
+          {pending && pendingQuestion && (
             <div
-              className="chart-submit mt-4 space-y-1.5"
+              ref={pendingRef}
+              data-first-wait={!messages.length && !stream?.text ? true : undefined}
+              className={`font-sans ${answerStyles.turn} ${messages.length ? 'mt-5' : ''}`}
               style={motionStyle(DURATION.sanfang)}
-              role="status"
             >
-              <span className="sr-only">{copy.verifying}</span>
-              <p className="text-right">
-                <span className="inline-block max-w-[85%] rounded-2xl rounded-br-sm bg-[linear-gradient(180deg,rgba(61,90,133,0.97),rgba(61,90,133,0.86))] px-3.5 py-2.5 text-left text-[13px] leading-relaxed text-white shadow-[0_2px_10px_rgba(61,90,133,0.16)]">
-                  {pendingQuestion}
-                </span>
-              </p>
-              <div>
-                <AnswerAvatar />
-                {stream?.text ? (
-                  /* 流式：模型吐一个字就显示一个字 */
-                  <div className="rounded-2xl rounded-tl-sm border border-lineSoft bg-surface-2 px-4 py-3 font-serif text-[15px] leading-[1.9] text-ink shadow-[0_1px_4px_rgba(28,35,51,0.04)] [&_p:first-of-type]:mt-0 [&_p:last-of-type]:mb-0">
-                    <Markdown text={stream.text} />
-                    <span
-                      aria-hidden="true"
-                      className="ml-0.5 inline-block h-3.5 w-[2px] translate-y-0.5 animate-pulse bg-zhu motion-reduce:animate-none"
-                    />
-                  </div>
-                ) : stream?.thinking ? (
-                  /* 思考期：把思维链实时显示出来 —— 6–8 秒的空白等待变成看得见的进度 */
-                  <ThinkingBlock text={stream.thinking} note={copy.thinkingNote} />
-                ) : (
-                  <div className="inline-flex items-center gap-2 rounded-2xl rounded-tl-sm border border-lineSoft bg-surface-2 px-4 py-3">
-                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-ink-3/60 motion-reduce:animate-none" />
-                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-ink-3/60 [animation-delay:150ms] motion-reduce:animate-none" />
-                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-ink-3/60 [animation-delay:300ms] motion-reduce:animate-none" />
-                    {/* 模型在思考时并没有字可吐，明确说清楚在干嘛 */}
-                    <span className="text-xs text-ink-2">{copy.thinking}</span>
-                  </div>
-                )}
-              </div>
+              <p className={answerStyles.question}>{pendingQuestion}</p>
+              {stream?.text ? (
+                <div className={answerStyles.answer}>
+                  <span className="sr-only" role="status">{copy.verifying}</span>
+                  <AnswerAvatar />
+                  <AnswerBody text={stream.text} streaming />
+                </div>
+              ) : (
+                <ThinkingBlock thinking={Boolean(stream?.thinking)} />
+              )}
             </div>
-          ) : (
-            <div
-              className="chart-submit mt-5 rounded-xl border border-line bg-surface-2 px-4 py-4"
-              style={motionStyle(DURATION.sanfang)}
-              role="status"
-            >
-              <p className="text-xs font-medium text-ink">
-                <span className={ASK_MARK_CLASS}>问</span>
-                {pendingQuestion}
-              </p>
-              <div className="mt-3 border-t border-lineSoft pt-3">
-                {stream?.text ? (
-                  <div className="text-sm leading-[1.95] text-ink-2 [&_p:first-of-type]:mt-0">
-                    <Markdown text={stream.text} />
-                    <span
-                      aria-hidden="true"
-                      className="ml-0.5 inline-block h-3.5 w-[2px] translate-y-0.5 animate-pulse bg-zhu motion-reduce:animate-none"
-                    />
-                  </div>
-                ) : stream?.thinking ? (
-                  <ThinkingBlock text={stream.thinking} note={copy.thinkingNote} />
-                ) : (
-                  <>
-                    <div className="flex items-center gap-3">
-                      <span
-                        className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-line border-t-zhu motion-reduce:animate-none"
-                        aria-hidden="true"
-                      />
-                      <p className="text-xs text-ink-2">{copy.searching}</p>
-                    </div>
-                    <p className="mt-1.5 text-2xs text-ink-2">
-                      {copy.verifyingIntro}
-                    </p>
-                  </>
-                )}
-              </div>
-            </div>
-          ))}
+          )}
 
           {transient && (
             transient.kind === 'quota-exceeded' ? (
@@ -1436,11 +1390,15 @@ export default function AskPanel({
               </div>
             ) : (
               <div
-                className="mt-5 rounded-lg border border-lineSoft bg-surface-2 px-4 py-3"
+                className={chat.failure}
                 data-ask-state={transient.kind === 'local-error' ? 'error' : transient.kind}
                 role={transient.kind === 'local-error' || transient.kind === 'error' ? 'alert' : 'status'}
               >
-                <p className="text-xs leading-relaxed text-ink-2">{transient.message}</p>
+                {'retryQuestion' in transient && <p className={answerStyles.question}>{transient.retryQuestion}</p>}
+                <div className={chat.problem}>
+                  <span className="reaction w-14" data-mood="dizzy" aria-hidden="true" />
+                  <p>{transient.message}</p>
+                </div>
                 {(transient.kind === 'local-error' || transient.kind === 'error') && (
                   <div className="mt-3 flex flex-wrap gap-2">
                     <button
@@ -1451,14 +1409,13 @@ export default function AskPanel({
                     >
                       {copy.retry}
                     </button>
-                    {/* 服务端报错（内置 AI 限流/故障）：给一条不用等的活路 —— 配自己的 Key */}
-                    {transient.kind === 'error' && onOpenConfig && (
+                    {!aiReady && onOpenConfig && (
                       <button
                         type="button"
                         onClick={onOpenConfig}
                         className="rounded-lg bg-zhu px-3 py-2 text-xs text-white transition-colors hover:bg-zhu-deep focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu"
                       >
-                        {copy.errorConfigCta}
+                        {copy.aiSettings}
                       </button>
                     )}
                   </div>
@@ -1467,19 +1424,6 @@ export default function AskPanel({
             )
           )}
         </div>
-
-        {/* 回到底部：上翻超过一屏后浮出；流式期间不跟滚时尤其需要 */}
-        {bare && showJump && (
-          <button
-            type="button"
-            onClick={jumpToBottom}
-            aria-label={copy.backToBottom}
-            title={copy.backToBottom}
-            className="absolute bottom-24 right-3 z-10 flex h-10 w-10 items-center justify-center rounded-full border border-line bg-surface text-sm text-ink-2 shadow-[0_6px_18px_rgba(28,35,51,0.16)] transition-colors hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu"
-          >
-            ↓
-          </button>
-        )}
 
         {/* 删除对话的撤销条：回收站里还有，一键恢复 */}
         {undoToast && (
@@ -1501,46 +1445,53 @@ export default function AskPanel({
           </div>
         )}
 
-        {/* 输入区：bare = 聊天式胶囊输入（Enter 发送），非 bare = 表单式 */}
         {bare ? (
-          <div className="mt-4 shrink-0 border-t border-lineSoft pt-3 pb-[env(safe-area-inset-bottom)]">
-            <div className="flex items-end gap-2">
+          <div className={chat.composer}>
+            {(tooLong || voice.status) && <div className={chat.dictation} role="status">
+              <span>{tooLong ? (zh ? '问题超过 2000 字，精简后再发送。' : 'Shorten your question to 2,000 characters.') : voice.status}</span>
+              {voice.active && <button type="button" onClick={voice.cancel}>{zh ? '取消' : 'Cancel'}</button>}
+            </div>}
+            <div className={chat.input}>
               <textarea
                 ref={textareaRef}
                 id="ask-question"
-                value={question}
-                onChange={(e) => setQuestion(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
+                aria-label={zh ? '输入你的问题' : 'Your question'}
+                value={inputText}
+                readOnly={voice.active}
+                onChange={e => { voice.clear(); setQuestion(e.target.value); }}
+                onKeyDown={e => {
+                  if (tooLong || voice.active || e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  if (e.key === 'Enter' && !e.shiftKey && !window.matchMedia('(pointer: coarse)').matches) {
                     e.preventDefault();
                     submit(question);
                   }
                 }}
                 rows={1}
                 maxLength={2000}
-                placeholder={pending ? copy.placeholderPending : copy.placeholderIdle}
-                className={`chat-input flex-1 ${inputTall ? '!rounded-2xl' : ''}`}
+                placeholder={voice.active ? (zh ? '请说话…' : 'Speak now…') : pending ? (zh ? '可以先写好下一句…' : 'Write your next question…')
+                  : messages.length ? (zh ? '接着问大师…' : 'Ask a follow-up…')
+                  : zh ? '写下你想问的事…' : 'Ask your own question…'}
               />
-              <button
-                type="button"
-                onClick={() => submit(question)}
-                disabled={!question.trim()}
-                aria-label={pending ? copy.sendQueueTitle : copy.send}
-                title={pending ? copy.sendQueueTitle : copy.send}
-                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-zhu text-white shadow-[0_6px_16px_rgba(61,90,133,0.28)] transition-colors hover:bg-zhu-deep disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu"
-              >
-                {pending ? (
-                  <span
-                    className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white motion-reduce:animate-none"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  '↑'
-                )}
+              <button type="button" className={chat.mic} onClick={voice.toggle} aria-label={micLabel}
+                title={micLabel} aria-pressed={voice.active} data-dictate disabled={voice.stopping || (!voice.active && question.length >= 2000)}>
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+                  strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  {voice.active ? <rect x="5" y="5" width="14" height="14" rx="3" fill="currentColor"/> : <>
+                    <rect x="9" y="2" width="6" height="13" rx="3"/>
+                    <path d="M5 11a7 7 0 0 0 14 0M12 18v4M9 22h6"/>
+                  </>}
+                </svg>
+              </button>
+              <button type="button" onClick={() => submit(question)} data-send-question
+                disabled={tooLong || voice.active || !question.trim() || !!queuedText}
+                aria-label={pending ? copy.sendQueueTitle : copy.send} title={pending ? copy.sendQueueTitle : copy.send}>
+                <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M12 20V4M5 11l7-7 7 7"/>
+                </svg>
               </button>
             </div>
             {queuedText && (
-              <p className="mt-1.5 text-2xs text-zhu" role="status">
+              <p className="mt-1.5 truncate text-sm text-zhu" role="status">
                 {copy.queued(queuedText)}
               </p>
             )}

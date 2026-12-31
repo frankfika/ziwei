@@ -1,4 +1,6 @@
 import ChartTabs from '@/components/ChartTabBar';
+import { redirect } from 'next/navigation';
+import { parseChartTopic } from '@/lib/chartTopic';
 import { ChartDetails, ChartInvalid, ChartSummary } from '@/components/ChartPageChrome';
 import { describeProviderEnv } from '@ziwei/ask';
 import { liuNianLayer, daXianLayer, liuYueLayer } from '@ziwei/chart-engine';
@@ -46,6 +48,10 @@ export default async function ChartPage({
   }
 
   const gender = genderRaw;
+  const topic = parseChartTopic(one(sp.topic));
+  const late = lateFlag && /^\d{4}-\d{2}-\d{2}$/.test(birthDateRaw) ? `&late=1&bd=${birthDateRaw}` : '';
+  const reportUrl = `/report?y=${year}&m=${month}&d=${day}&h=${hour}&g=${gender}${name ? `&n=${encodeURIComponent(name)}` : ''}${late}`;
+  if (topic === 'liunian') redirect(reportUrl);
   const svc = getService();
 
   let result: ReturnType<typeof svc.full>;
@@ -90,8 +96,6 @@ export default async function ChartPage({
     ...(chart.yinYangGender ? { yinYangGender: chart.yinYangGender } : {}),
     currentAge: chart.currentAge,
   };
-
-  const reportUrl = `/report?y=${year}&m=${month}&d=${day}&h=${hour}&g=${gender}${name ? `&n=${encodeURIComponent(name)}` : ''}`;
 
   const chartDate = formatDate(year, month, day);
   const readingOk = reading.status === 'ok';
@@ -162,8 +166,11 @@ export default async function ChartPage({
   const provider = describeProviderEnv();
 
   return (
-    <div className="mx-auto w-full max-w-7xl px-4 py-2 sm:px-6 sm:py-4 md:py-0">
+    <div className="mx-auto flex min-h-0 w-full flex-1 flex-col print:block">
       <ChartTabs
+        key={`${chartDate}-${hour}-${gender}-${topic ?? ''}`}
+        initialTopic={topic}
+        openReading={readingOk && one(sp.view) === 'reading'}
         palaces={chart.palaces}
         center={center}
         liunian={liunian}

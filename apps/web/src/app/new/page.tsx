@@ -1,5 +1,6 @@
 import NewChartClient from './NewChartClient';
 import { getService } from '@/lib/service';
+import { parseChartTopic } from '@/lib/chartTopic';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,6 +27,8 @@ export default async function NewProfilePage({
     if (v) raw[key] = v;
   }
   const errorKey = one(sp.error);
+  const topic = parseChartTopic(one(sp.topic));
+  if (topic) raw.topic = topic;
 
   return <NewChartClient indexedYears={years} rawForm={raw} errorKey={errorKey} />;
 }

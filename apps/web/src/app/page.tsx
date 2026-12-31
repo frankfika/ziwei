@@ -35,11 +35,11 @@ export default async function HomePage({
   const serverModel = provider.ok ? readProviderEnv().model : undefined;
 
   return (
-    // 聊天壳占满剩余高度：用 flex 链算高度，不做 100dvh 减法 ——
-    // 减法一旦算不出来（老浏览器不认 env()），整条 flex 链会塌成一条缝。
-    <div className="mx-auto flex w-full max-w-6xl min-h-0 flex-1 flex-col px-5 pb-3 pt-3 sm:px-8 sm:pb-5 sm:pt-7">
-      {/* 对话主壳：选人 → 对话线程 + 意图芯片（标题在 HomeChat 里，随语言即时切换） */}
-      <HomeChat providerConfigured={provider.ok} serverModel={serverModel} errorText={errorText} />
-    </div>
+    <HomeChat
+      chatOpen={sp.view === 'chat'}
+      providerConfigured={provider.ok}
+      serverModel={serverModel}
+      errorText={errorText}
+    />
   );
 }

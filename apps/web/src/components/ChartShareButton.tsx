@@ -19,7 +19,7 @@ type CopyKind = 'summary' | 'link' | null;
 
 /** 摘要行里的小折叠触发器（盘页「详情」「分享」共用一套形态） */
 export const SUMMARY_CHIP_CLASS =
-  'inline-flex min-h-8 cursor-pointer list-none items-center rounded-full border border-line px-2.5 py-1 text-2xs text-ink-2 transition-colors hover:bg-surface hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu [&::-webkit-details-marker]:hidden';
+  'inline-flex min-h-10 cursor-pointer list-none items-center rounded-full border border-line px-2.5 py-1 text-2xs text-ink-2 transition-colors hover:bg-surface hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu [&::-webkit-details-marker]:hidden';
 
 function buildSummary({
   name,

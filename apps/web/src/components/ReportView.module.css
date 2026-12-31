@@ -1,0 +1,179 @@
+.report {
+  --ink: var(--comic-ink);
+  width: min(100%, 42rem);
+  margin: 0 auto;
+  padding: clamp(12px, 2.8vh, 28px) clamp(12px, 4vw, 26px) max(18px, env(safe-area-inset-bottom));
+}
+.report :is(button, a):focus-visible {
+  outline: 3px solid #235550;
+  outline-offset: 2px;
+}
+.report h1, .ribbon h2, .leaf strong {
+  font: 400 clamp(27px, 5vw, 34px)/1.2 var(--brush);
+  -webkit-text-stroke: .022em;
+}
+.report:lang(en) :is(h1, .ribbon h2, .leaf strong) {
+  font: 700 clamp(20px, 4.5vw, 26px)/1.18 Georgia, serif;
+  -webkit-text-stroke: 0;
+}
+.annual {
+  display: flex;
+  align-items: center;
+  gap: clamp(6px, 2vw, 18px);
+  border: 2px solid var(--ink);
+  border-radius: 15px 18px 14px 19px;
+  background: #d9e7f8;
+  box-shadow: 2px 3px var(--ink);
+  padding: 10px 12px 10px 6px;
+  line-height: 1.4;
+}
+.calendar {
+  margin: 23px 0 18px;
+  text-align: center;
+  border: 2.5px solid var(--ink);
+  border-radius: 18px 16px 16px 18px;
+  box-shadow: 3px 4px var(--ink);
+  background: #fffcf3;
+}
+.ribbon, .toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.ribbon {
+  position: relative;
+  padding: 4px 8px 2px;
+  border-bottom: 2px solid var(--ink);
+  color: #fffdf4;
+  background: #cc381e;
+  border-radius: 15px 13px 0 0;
+}
+.ribbon::before, .ribbon::after {
+  content: '';
+  position: absolute;
+  width: 12px;
+  height: 21px;
+  top: -11px;
+  border-radius: 10px;
+  border: 2px solid var(--ink);
+  box-shadow: inset -2px -3px #ee9c27, 1px 2px var(--ink);
+  background: #ffdc7d;
+}
+.ribbon::before { left: 20%; transform: rotate(4deg); }
+.ribbon::after { right: 20%; transform: rotate(-3deg); }
+.ribbon button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  min-height: 44px;
+  border-radius: 12px;
+}
+.ribbon button:focus-visible { outline-color: #fffdf4; outline-offset: -2px; }
+.ribbon button:active { background: #9c2c17; }
+.ribbon svg, .toggle svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.page { touch-action: pan-y pinch-zoom; }
+.leaf {
+  min-height: 9.25rem;
+  display: grid;
+  align-content: center;
+  gap: 4px;
+  padding: 10px 12px 5px;
+}
+.leaf strong {
+  color: #235550;
+  font-size: clamp(25px, 5vw, 29px);
+  white-space: nowrap;
+  background: linear-gradient(transparent 76%, #ffdc7d 76% 97%, transparent 97%);
+}
+.report:lang(en) .leaf strong { font-size: 18px; }
+.prompt {
+  display: flex;
+  gap: 13px;
+  align-items: center;
+  justify-content: center;
+  margin: 3px auto 0;
+}
+.prompt p {
+  position: relative;
+  padding: 9px 12px;
+  background: #fff1ca;
+  border: 2px solid var(--ink);
+  border-radius: 15px 18px 18px 13px;
+  text-align: left;
+  font-size: clamp(14px, 3.85vw, 17px);
+  font-weight: 500;
+  text-wrap: pretty;
+}
+.prompt p::before {
+  content: '';
+  position: absolute;
+  width: 13px;
+  height: 13px;
+  top: calc(50% - 6px);
+  left: -8px;
+  transform: rotate(45deg) skew(8deg, 8deg);
+  background: inherit;
+  border-bottom: inherit;
+  border-left: inherit;
+}
+.months {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 2px;
+  border-top: 2px dashed #d9c9aa;
+  padding: 5px;
+}
+.months button {
+  min-height: 44px;
+  border: 2px solid transparent;
+  border-radius: 13px 10px 11px 9px;
+  font-size: clamp(14px, 3.9vw, 16px);
+  font-weight: 600;
+}
+.months button[aria-pressed=true] {
+  color: #fffdf4;
+  background: #235550;
+  border-color: var(--ink);
+  transform: rotate(-3deg);
+}
+.toggle {
+  gap: 8px;
+  margin: 0 auto;
+  min-height: 46px;
+  padding: 8px 18px;
+  font-weight: 600;
+  background: #ffdc7d;
+  border: 2px solid var(--ink);
+  border-radius: 17px 14px 18px 13px;
+  box-shadow: 2px 3px var(--ink);
+}
+.toggle:active { box-shadow: none; transform: translate(2px, 3px); }
+.toggle[aria-expanded=true] svg { transform: rotate(180deg); }
+@media (hover: hover) {
+  .months button[aria-pressed=false]:hover { background: #fff1ca; }
+  .ribbon button:hover { background: #a32d18; }
+  .toggle:hover { background: #ffcc51; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .leaf { animation: flip .22s ease-out; transform-origin: center top; }
+  @keyframes flip {
+    from { transform: perspective(480px) rotateX(-17deg); opacity: .65; }
+    to { transform: none; opacity: 1; }
+  }
+}
+@media print {
+  :global(body):has(.report), :global(main):has(.report) {
+    display: block;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  .calendar, .toggle, .annual > span { display: none; }
+  .annual { margin-bottom: 20px; box-shadow: none; }
+  .report tr { break-inside: avoid; }
+}

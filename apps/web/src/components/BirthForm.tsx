@@ -1,14 +1,13 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useFormStatus } from 'react-dom';
 import Link from 'next/link';
 import { startChart } from '@/app/actions';
 import DateSelects from './DateSelects';
-import ErrorAlert from './ErrorAlert';
 import { chartUrl, MAX_ENTRIES, useHistory, type HistoryEntry } from '@/lib/history';
 import {
-  BirthFormState,
+  type BirthFormState,
   EMPTY_FORM,
   SHICHEN_NAMES,
   SHICHEN_NAMES_EN,
@@ -19,98 +18,42 @@ import {
   resolveForm,
   shichenToClock,
 } from '@/lib/birth';
+import { topicUrl, type ChartTopic } from '@/lib/chartTopic';
 import { FORM_COPY } from '@/lib/formCopy';
 import { useLang } from '@/lib/lang';
-import { DURATION, motionDuration, motionStyle, preferredScrollBehavior } from '@/lib/motion';
+import { preferredScrollBehavior } from '@/lib/motion';
+import styles from './BirthForm.module.css';
 
 export type { BirthFormState };
 
-/** Reports form pending to parent so an external sticky submit can mirror it. */
-function FormPendingSync({ onPending }: { onPending: (pending: boolean) => void }) {
+// 切到钟点时不要默认填正午。尚未选时辰，也未输入过钟点，就让时间保持空白。
+const BLANK = { ...EMPTY_FORM, clockHour: '', clockMinute: '' };
+
+const STEPS = ['date', 'time', 'who'] as const;
+const POSES = ['birthday', 'clock', 'name', 'seal'] as const;
+// 与 timeReply 的十二时辰台词一一对应，子时从「夜猫子」开始。
+const HOUR_MOODS = [
+  'cat', 'sleep', 'dizzy', 'work', 'love', 'cool',
+  'love', 'sleep', 'cool', 'love', 'travel', 'sleep',
+] as const;
+type Step = 0 | 1 | 2;
+
+function SubmitButton({ label }: { label: string }) {
   const { pending } = useFormStatus();
-  useEffect(() => {
-    onPending(pending);
-  }, [pending, onPending]);
-  return null;
-}
-
-/** 表单是否与空表单一致（决定回填前要不要先确认覆盖） */
-function isPristine(form: BirthFormState): boolean {
-  return (
-    form.name === EMPTY_FORM.name &&
-    form.year === EMPTY_FORM.year &&
-    form.month === EMPTY_FORM.month &&
-    form.day === EMPTY_FORM.day &&
-    form.timeMode === EMPTY_FORM.timeMode &&
-    form.shichen === EMPTY_FORM.shichen &&
-    form.ziVariant === EMPTY_FORM.ziVariant &&
-    form.clockHour === EMPTY_FORM.clockHour &&
-    form.clockMinute === EMPTY_FORM.clockMinute &&
-    form.gender === EMPTY_FORM.gender
-  );
-}
-
-/** 底部浮层提示（回填成功 / 删除撤销等瞬态确认）：自动消失，不打断操作 */
-function Toast({ text, undo, undoLabel }: { text: string; undo?: () => void; undoLabel?: string }) {
-  return (
-    <div
-      role="status"
-      className="pointer-events-none fixed inset-x-0 bottom-24 z-40 flex justify-center px-5 md:bottom-10"
-    >
-      <span className="pointer-events-auto flex max-w-full items-center gap-3 rounded-full bg-ink px-4 py-2 text-xs text-paper shadow-[0_8px_24px_rgba(36,33,29,0.3)]">
-        <span className="truncate">{text}</span>
-        {undo && undoLabel && (
-          <button
-            type="button"
-            onClick={undo}
-            className="shrink-0 font-medium text-white underline underline-offset-2 transition-colors hover:text-zhu-soft focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-          >
-            {undoLabel}
-          </button>
-        )}
-      </span>
-    </div>
-  );
-}
-
-function SubmitButton({
-  canSubmit,
-  pending,
-  form,
-  className,
-  disabledLabel,
-}: {
-  canSubmit: boolean;
-  pending: boolean;
-  /** Associate with a form when rendered outside it (sticky bar). */
-  form?: string;
-  className?: string;
-  /** Shown when submit is blocked (incomplete / invalid date). */
-  disabledLabel?: string;
-}) {
   const [lang] = useLang();
   const copy = FORM_COPY[lang];
   return (
     <button
       type="submit"
-      form={form}
-      className={`btn-primary disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu ${!canSubmit && !pending ? 'cursor-not-allowed opacity-50' : ''} ${className ?? ''}`}
+      className={styles.submit}
       disabled={pending}
-      aria-disabled={!canSubmit || undefined}
-      aria-busy={pending || undefined}
+      aria-busy={pending}
       aria-describedby="chart-submit-status"
     >
-      {pending ? (
-        // 按钮态：同一 keyframes，压到 DURATION.submit = 120ms
-        // （reduced-motion 下 motionDuration 收到 80ms，globals.css 也有 80ms 兜底）
-        <span className="chart-submit" style={motionStyle(motionDuration(DURATION.submit))}>
-          {copy.submitting}
-        </span>
-      ) : canSubmit ? (
-        copy.submit
-      ) : (
-        (disabledLabel ?? copy.disabledDefault)
-      )}
+      {pending ? copy.submitting : label}
+      <svg viewBox="0 0 28 20" width="28" height="20" fill="none" aria-hidden="true">
+        <path d="M2 11 Q14 10 25 10 M16 2 L25 10 L16 18" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
     </button>
   );
 }
@@ -119,429 +62,402 @@ export default function BirthForm({
   indexedYears = [],
   initialForm,
   errorText = '',
+  topic,
 }: {
-  /** 服务端已建索引的年份；未覆盖时在选年处软提示 */
   indexedYears?: number[];
-  /** Server Action 校验失败回跳时带回的原表单值，用来恢复现场 */
   initialForm?: Partial<BirthFormState>;
-  /** Server Action 校验失败的双语提示（NewChartClient 已按语言查好） */
   errorText?: string;
+  topic?: ChartTopic;
 }) {
-  const [form, setForm] = useState<BirthFormState>(() => ({ ...EMPTY_FORM, ...initialForm }));
-  const [formPending, setFormPending] = useState(false);
-  const [attemptedSubmit, setAttemptedSubmit] = useState(!!errorText);
-  /** 浮层提示：纯文本短驻；带撤销的留更久 */
-  const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  /** 移动端星册默认折叠；桌面端恒展开 */
+  const [form, setForm] = useState<BirthFormState>(() => ({ ...BLANK, ...initialForm }));
+  const [attempted, setAttempted] = useState(false);
+  const [step, setStep] = useState<Step>(0);
+  const [quick, setQuick] = useState(!!errorText);
+  const [edited, setEdited] = useState(false);
+  const [signed, setSigned] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
   const [lang] = useLang();
   const copy = FORM_COPY[lang];
-  const { history, save, remove, restore, rename, clear } = useHistory();
-  const indexedSet = useMemo(() => new Set(indexedYears), [indexedYears]);
-  const yearNum = Number(form.year);
-  // 年份可键入：输入到一半（不足 4 位）不提示，免得边打字边闪「未覆盖」
-  const yearNotCovered =
-    form.year.length === 4 &&
-    Number.isInteger(yearNum) &&
-    indexedYears.length > 0 &&
-    !indexedSet.has(yearNum);
+  const { history, ready, save, remove, restore, rename, clear } = useHistory();
 
-  // 日期下拉的月份范围（有解读索引时限定在覆盖范围内）
-  const yearMin = indexedYears.length > 0 ? indexedYears[0] : 1900;
-  const yearMax = indexedYears.length > 0 ? indexedYears[indexedYears.length - 1] : 2100;
-
-  const resolved = useMemo(() => resolveForm(form), [form]);
-
-  // 浮层提示自动消失（撤销条留 6 秒，给人反应时间）；卸载时清掉定时器
   useEffect(() => {
     if (!toast) return;
-    toastTimer.current = setTimeout(() => setToast(null), toast.undo ? 6000 : 2200);
-    return () => {
-      if (toastTimer.current) clearTimeout(toastTimer.current);
-    };
+    const timer = setTimeout(() => setToast(null), toast.undo ? 6000 : 2200);
+    return () => clearTimeout(timer);
   }, [toast]);
 
-  const patch = (next: Partial<BirthFormState>) => setForm((prev) => ({ ...prev, ...next }));
+  // 星册与录入共用状态，但不同时摆在屏幕上。
+  useEffect(() => {
+    const sync = () => setLibraryOpen(window.location.hash === '#history-heading');
+    sync();
+    window.addEventListener('hashchange', sync);
+    return () => window.removeEventListener('hashchange', sync);
+  }, []);
 
-  /** 切换到「按钟点」：已选时辰时用其代表钟点预填；未选则保留原钟点 */
+  function returnToForm() {
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    setLibraryOpen(false);
+    requestAnimationFrame(() => document.getElementById('birth-title')?.focus());
+  }
+
+  const patch = (next: Partial<BirthFormState>) => {
+    setForm((prev) => ({ ...prev, ...next }));
+    setEdited(true);
+  };
+
+  const hasClock = form.clockHour !== '' && form.clockMinute !== '';
+  const clock = hasClock ? clockToShichen(Number(form.clockHour), Number(form.clockMinute)) : null;
   const switchToClock = () => {
-    if (form.shichen === '') {
+    if (form.timeMode === 'clock') return;
+    // 反复切换时保留用户输入的具体分钟，时辰变了才改用代表钟点。
+    if (form.shichen === '' || (clock?.shichen === form.shichen && (form.shichen !== 0 || form.ziVariant === clock.variant))) {
       patch({ timeMode: 'clock' });
       return;
     }
     const c = shichenToClock(form.shichen, form.ziVariant);
-    patch({
-      timeMode: 'clock',
-      clockHour: String(c.hour),
-      clockMinute: String(c.minute),
-    });
+    patch({ timeMode: 'clock', clockHour: String(c.hour), clockMinute: String(c.minute) });
   };
-
-  /** 切换到「按时辰」：用当前钟点反推时辰 */
   const switchToShichen = () => {
-    const h = Number(form.clockHour);
-    const m = Number(form.clockMinute);
-    if (!Number.isFinite(h) || !Number.isFinite(m)) {
-      patch({ timeMode: 'shichen' });
-      return;
-    }
-    const { shichen, variant } = clockToShichen(h, m);
-    patch({ timeMode: 'shichen', shichen, ziVariant: variant });
+    if (form.timeMode === 'shichen') return;
+    patch({ timeMode: 'shichen', shichen: clock?.shichen ?? '', ziVariant: clock?.variant ?? 'same' });
   };
 
-  const handleShichenChange = (value: number) => {
-    patch({ shichen: value });
-  };
-
-  const handleClockChange = (clockHour: string, clockMinute: string) => {
-    patch({ clockHour, clockMinute });
+  const showStep = (next: Step, asForm = false) => {
+    setQuick(asForm);
+    setStep(next);
+    setAttempted(false);
+    document.getElementById('main-content')?.scrollTo({ top: 0, behavior: preferredScrollBehavior() });
+    requestAnimationFrame(() => document.getElementById('birth-title')?.focus({ preventScroll: true }));
   };
 
   const onPickHistory = (entry: HistoryEntry) => {
-    // 表单已有内容：先确认，别静默覆盖用户填了一半的东西
-    if (!isPristine(form) && !window.confirm(copy.overwriteConfirm)) return;
-    setForm({ ...EMPTY_FORM, ...entry.form });
-    setAttemptedSubmit(false);
+    const pristine = (Object.keys(BLANK) as (keyof BirthFormState)[]).every((key) => form[key] === BLANK[key]);
+    if (!pristine && !window.confirm(copy.overwriteConfirm)) return;
+    returnToForm();
+    patch(entry.form);
+    setSigned(true);
+    const valid = resolveForm(entry.form).ok && (entry.form.timeMode !== 'clock' ||
+      (entry.form.clockHour !== '' && entry.form.clockMinute !== ''));
+    showStep(valid ? 2 : 0, quick);
     setToast({ text: copy.filledBack(entry.label) });
-    // app-shell 布局下页面滚动发生在 main 里（window 不滚）
-    document.getElementById('main-content')?.scrollTo({ top: 0, behavior: preferredScrollBehavior() });
   };
 
-  /** 提交：先记入本地历史，再由 Server Action 用引擎口径算出排盘日并跳转 */
-  const handleSubmit = async (formData: FormData) => {
-    if (!resolved.ok) {
-      setAttemptedSubmit(true);
+  // resolveForm 供多处调用，空钟点会被 Number('') 当作零点。此处单独拦截空值。
+  const result = resolveForm(form);
+  const error = result.errorCode ?? (form.timeMode === 'clock' && !hasClock ? 'invalid-clock' : undefined);
+  const dateError = error && !['missing-shichen', 'invalid-shichen', 'invalid-clock'].includes(error);
+  const preview = !error ? result.resolved : undefined;
+  const yearNotCovered =
+    form.year.length === 4 && indexedYears.length > 0 &&
+    Number(form.year) >= 1900 && Number(form.year) <= 2100 &&
+    !indexedYears.includes(Number(form.year));
+
+  const final = quick || step === 2;
+  const firstIncomplete = dateError ? 0 : error ? 1 : 2;
+  const stage = quick ? (error ? firstIncomplete : 3) : step === 2 && signed ? 3 : step;
+  const stepName = quick ? 'quick' : STEPS[step];
+  const advance = (event: React.FormEvent<HTMLFormElement>) => {
+    // 分镜只切换可见字段。到最后一幕或快速模式，才把原始表单交给 Server Action。
+    if (error && (dateError || quick || step !== 0)) {
+      event.preventDefault();
+      setAttempted(true);
+      if (dateError) {
+        const id = !form.year || error === 'year-range' ? 'zi-date' :
+          !form.month || error === 'month-range' ? 'zi-date-month' : 'zi-date-day';
+        document.getElementById(id)?.focus();
+      } else if (form.timeMode === 'clock' || quick) {
+        document.getElementById(form.timeMode === 'clock' ? 'zi-clock' : 'zi-shichen')?.focus();
+      } else {
+        event.currentTarget.querySelector<HTMLButtonElement>('[data-hour]')?.focus();
+      }
       return;
     }
+    if (!final) {
+      event.preventDefault();
+      showStep(step === 0 && !preview ? 1 : 2);
+    }
+  };
 
-    setAttemptedSubmit(false);
+  const handleSubmit = async (formData: FormData) => {
+    if (!final || error) return;
     save(form);
     await startChart(formData);
   };
 
-  const missingDateParts: string[] = [];
-  if (form.year === '') missingDateParts.push(copy.partYear);
-  if (form.month === '') missingDateParts.push(copy.partMonth);
-  if (form.day === '') missingDateParts.push(copy.partDay);
-  const hasDateError = missingDateParts.length > 0;
-  /** 时辰模式下时辰必选（钟点模式 type=time 恒有值） */
-  const timeMissing = form.timeMode === 'shichen' && form.shichen === '';
-  const missingParts = timeMissing ? [...missingDateParts, copy.partTime] : missingDateParts;
-  const hasMissing = missingParts.length > 0;
-  const dateValueInvalid = !resolved.ok && !hasMissing;
-  /** 错误文案按 errorCode 查本域文案（birth.ts 里的中文 error 串保持不动，给 CLI 用） */
-  const errorText2 = resolved.errorCode
-    ? copy.errors[resolved.errorCode](
-        resolved.errorCode === 'invalid-date'
-          ? formatDate(Number(form.year), Number(form.month), Number(form.day))
-          : undefined,
-      )
-    : '';
-  const submitHint = resolved.ok
-    ? copy.hintOk
-    : hasMissing
-      ? copy.hintMissingParts(copy.joinParts(missingParts))
-      : errorText2
-        ? errorText2
-        : copy.hintInvalidDate;
+  const alert = (!edited && errorText) || (attempted && error && copy.errors[error](
+    error === 'invalid-date' ? formatDate(Number(form.year), Number(form.month), Number(form.day)) : undefined,
+  ));
+  const fieldAlert = alert && (
+    <p className={styles.note} role="alert">
+      {error === 'invalid-clock' && !hasClock ? copy.timeRequired : alert}
+    </p>
+  );
+  const name = form.name.trim();
+  const shortName = name && name.length <= (lang === 'zh' ? 6 : 12) ? name : copy.guest;
+  const line = [
+    dateError ? copy.askDate : copy.dateReply(Number(form.month), Number(form.day)),
+    form.shichen === 0 && form.timeMode === 'shichen' ? copy.askMidnight : copy.askTime,
+    preview ? copy.timeReply(preview.hour) : copy.askName,
+    name ? copy.greet(shortName) : copy.ready,
+  ][stage];
+  const speaker = stage === 3 ? copy.master : copy.robot;
+  const pose = libraryOpen ? 'name' : POSES[stage];
+  const mood = libraryOpen ? undefined
+    : alert && (dateError || stage === 1) ? 'warning'
+    : stage === 1 && form.timeMode === 'shichen' && form.shichen === 0 ? 'dizzy'
+    : stage === 2 && preview ? HOUR_MOODS[preview.hour]
+    : undefined;
+  const pickHour = stepName === 'time' && form.timeMode === 'shichen';
+  const birthTime = preview && (form.timeMode === 'clock'
+    ? formatClock(Number(form.clockHour), Number(form.clockMinute))
+    : preview.hour === 0 ? (preview.lateZi ? copy.ziNext : copy.ziSame)
+      : copy.shichen(SHICHEN_NAMES[preview.hour], SHICHEN_NAMES_EN[preview.hour]));
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_18rem] lg:items-start">
-      <form
-        id="birth-form"
-        action={handleSubmit}
-        className="panel panel-ritual p-6 pb-24 sm:p-8 md:pb-8"
-        noValidate
-      >
-        <FormPendingSync onPending={setFormPending} />
-
-        {errorText && <ErrorAlert>{errorText}</ErrorAlert>}
-
-        {/* 姓名 */}
-        <div className="mb-7 mt-1">
-          <label className="field-label" htmlFor="zi-name">
-            {copy.nameLabel}
-          </label>
-          <input
-            id="zi-name"
-            name="name"
-            type="text"
-            maxLength={24}
-            autoComplete="nickname"
-            autoCapitalize="words"
-            spellCheck={false}
-            placeholder={copy.namePlaceholder}
-            className="field-input"
-            value={form.name}
-            onChange={(e) => patch({ name: e.target.value })}
-          />
+    <div className={styles.page} lang={lang}>
+      <div className={styles.scene}>
+        <div aria-live="polite" aria-atomic="true">
+          <p className={styles.bubble} key={stage}>
+            {libraryOpen ? (lang === 'zh' ? '你的小本本，我收好啦！' : 'Your charts are here!') :
+              <><span className="sr-only">{speaker} </span>{line}</>}
+          </p>
         </div>
+        <span key={mood ?? pose} className={mood ? 'reaction' : 'actor'} data-pose={pose} data-mood={mood} aria-hidden="true" />
+      </div>
 
-        {/* 出生日期：年/月/日 三联下拉（DateSelects 共享组件） */}
-        <div className="mb-7">
-          <label className="field-label" htmlFor="zi-date">
-            {copy.dateLabel}
-          </label>
+      <form id="birth-form" hidden={libraryOpen} data-step={stepName} action={handleSubmit} onSubmit={advance} className={styles.card} noValidate>
+        {topic && <input type="hidden" name="topic" value={topic} />}
+        <div className={styles.head}>
+          <h1 id="birth-title" tabIndex={-1}>
+            {topic && <span className="charm" data-charm={topic} aria-hidden="true" />}
+            {topic ? copy.topicTitle[topic] : copy.pageTitle}
+            {!quick && <span className="sr-only"> {step + 1}/3 {copy.steps[step]}</span>}
+          </h1>
+          <button id="birth-mode" type="button" onClick={() => showStep(firstIncomplete, !quick)}>
+            {quick ? copy.guided : copy.quick}
+          </button>
+        </div>
+        {!quick && (
+          <ol className={styles.progress}>
+            {copy.steps.map((title, i) => (
+              <li key={STEPS[i]}>
+                <button
+                  type="button"
+                  disabled={i >= step}
+                  aria-current={i === step ? 'step' : undefined}
+                  title={i < step ? copy.edit(title) : undefined}
+                  onClick={() => showStep(i as Step)}
+                >
+                  <span aria-hidden="true">{i < step ? '✓' : i + 1}</span>
+                  {i < step ? (
+                    <>
+                      <span className="sr-only">{copy.edit(title)} </span>
+                      {i === 0 ? `${form.year}.${form.month}.${form.day}` : birthTime}
+                    </>
+                  ) : title}
+                </button>
+              </li>
+            ))}
+          </ol>
+        )}
+        <div className={styles.date} hidden={!quick && step !== 0}>
+          <label htmlFor="zi-date">{copy.dateLabel}</label>
           <DateSelects
             id="zi-date"
-            yearMin={yearMin}
-            yearMax={yearMax}
+            yearMin={indexedYears[0]}
+            yearMax={indexedYears.at(-1)}
             value={{ year: form.year, month: form.month, day: form.day }}
-            onChange={(v) => patch(v)}
+            onChange={patch}
           />
-          {/* 隐藏字段保持 Server Action 入参契约不变（DateSelects 内的下拉不带 name） */}
           <input type="hidden" name="year" value={form.year} />
           <input type="hidden" name="month" value={form.month} />
           <input type="hidden" name="day" value={form.day} />
-          {attemptedSubmit && (!form.year || !form.month || !form.day || dateValueInvalid) && (
-            <p
-              id="birth-date-error"
-              className="mt-2 text-xs text-danger"
-              role="alert"
-            >
-              {hasDateError
-                ? copy.dateIncomplete
-                : errorText2}
-            </p>
-          )}
+          {dateError && fieldAlert}
           {yearNotCovered && (
-            <p
-              className="mt-2 text-xs leading-relaxed text-ink-2"
-              data-year-coverage="miss"
-              role="status"
-            >
-              {copy.yearNotCovered}
-            </p>
+            <p className={styles.note} data-year-coverage="miss" role="status">{copy.yearNotCovered}</p>
           )}
         </div>
 
-        {/* 时辰 */}
-        <div className="mb-7">
-          <span className="field-label" id="birth-time-label">
-            {copy.timeLabel}
-          </span>
-
-          <div
-            className="mb-3 inline-flex rounded-lg border border-line bg-paper p-1"
-            role="group"
-            aria-labelledby="birth-time-label"
-          >
-            {(
-              [
-                { key: 'shichen', label: copy.modeShichen },
-                { key: 'clock', label: copy.modeClock },
-              ] as const
-            ).map((tab) => {
-              const active = form.timeMode === tab.key;
-              return (
-                <button
-                  key={tab.key}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={tab.key === 'clock' ? switchToClock : switchToShichen}
-                  className={`inline-flex min-h-9 items-center rounded-md px-4 py-1.5 text-xs tracking-wide transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu ${
-                    active
-                      ? 'bg-surface text-ink shadow-[0_1px_2px_rgba(36,33,29,0.08)]'
-                      : 'text-ink-2 hover:text-ink'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
+        <div hidden={!quick && step !== 1}>
+          <div className={styles.timeHead}>
+            <span id="birth-time-label">{copy.timeLabel}</span>
+            <div role="group" aria-labelledby="birth-time-label" className={styles.modes}>
+              <button type="button" aria-pressed={form.timeMode === 'shichen'} onClick={switchToShichen}>
+                {copy.modeShichen}
+              </button>
+              <button id="birth-clock-mode" type="button" aria-pressed={form.timeMode === 'clock'} onClick={switchToClock}>
+                {copy.modeClock}
+              </button>
+            </div>
           </div>
-
           <input type="hidden" name="timeMode" value={form.timeMode} />
           <input type="hidden" name="shichen" value={form.shichen} />
           <input type="hidden" name="ziVariant" value={form.ziVariant} />
 
           {form.timeMode === 'shichen' ? (
-            <div>
-              <label className="sr-only" htmlFor="zi-shichen">
-                {copy.shichenAria}
-              </label>
-              <select
-                id="zi-shichen"
-                className="field-input"
-                value={form.shichen}
-                onChange={(e) => handleShichenChange(Number(e.target.value))}
-              >
-                <option value="" disabled>
-                  {copy.shichenPlaceholder}
-                </option>
-                {SHICHEN_NAMES.map((name, i) => (
-                  <option key={name} value={i}>
-                    {copy.shichenOption(name, SHICHEN_NAMES_EN[i], SHICHEN_RANGES[i])}
-                  </option>
-                ))}
-              </select>
-
-              {form.shichen === 0 && (
-                <div className="mt-3 rounded-lg border border-lineSoft bg-paper p-3">
-                  <p className="mb-2 text-xs text-ink-2">
-                    {copy.ziQuestion}
-                  </p>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    {(
-                      [
-                        { key: 'same', label: copy.ziSame, hint: copy.ziSameHint },
-                        { key: 'next', label: copy.ziNext, hint: copy.ziNextHint },
-                      ] as const
-                    ).map((opt) => {
-                      const active = form.ziVariant === opt.key;
-                      return (
-                        <button
-                          key={opt.key}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => patch({ ziVariant: opt.key })}
-                          className={`inline-flex min-h-11 flex-col justify-center rounded-lg border px-3 py-2 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu ${
-                            active
-                              ? 'border-zhu bg-zhu-soft text-ink'
-                              : 'border-line bg-surface text-ink-2 hover:border-ink-3'
-                          }`}
-                        >
-                          <span className="block text-xs font-medium">{opt.label}</span>
-                          <span className="block text-2xs text-ink-2">{opt.hint}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
+            <>
+              {quick ? (
+                <select
+                  id="zi-shichen"
+                  aria-label={copy.shichenAria}
+                  value={form.shichen}
+                  onChange={(e) => patch({ shichen: Number(e.target.value) })}
+                >
+                  <option value="" disabled>{copy.shichenPlaceholder}</option>
+                  {SHICHEN_NAMES.map((name, i) => (
+                    <option key={name} value={i}>
+                      {copy.shichenOption(name, SHICHEN_NAMES_EN[i], SHICHEN_RANGES[i])}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <div role="group" aria-label={copy.shichenAria} className={styles.hours}>
+                  {SHICHEN_NAMES.map((char, i) => (
+                    <button
+                      key={char}
+                      type="button"
+                      data-hour={i}
+                      aria-pressed={form.shichen === i}
+                      aria-label={copy.shichenOption(char, SHICHEN_NAMES_EN[i], SHICHEN_RANGES[i])}
+                      onClick={() => {
+                        patch({ shichen: i });
+                        if (i !== 0) {
+                          showStep(2);
+                        } else {
+                          requestAnimationFrame(() => {
+                            const section = document.getElementById('birth-zi');
+                            section?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
+                            section?.scrollIntoView({ block: 'nearest', behavior: preferredScrollBehavior() });
+                          });
+                        }
+                      }}
+                    >
+                      {lang === 'zh' ? char + '时' : SHICHEN_NAMES_EN[i]}
+                      <small>{SHICHEN_RANGES[i]}</small>
+                    </button>
+                  ))}
                 </div>
               )}
-              {attemptedSubmit && timeMissing && (
-                <p className="mt-2 text-xs text-danger" role="alert">
-                  {copy.errors['missing-shichen']()}
-                </p>
+              {form.shichen === 0 && (
+                <fieldset id="birth-zi" className={styles.zi}>
+                  <legend>{copy.ziQuestion}</legend>
+                  <div className={styles.choices}>
+                    {([
+                      { key: 'same', label: copy.ziSame, hint: copy.ziSameHint },
+                      { key: 'next', label: copy.ziNext, hint: copy.ziNextHint },
+                    ] as const).map((opt) => (
+                      <button
+                        key={opt.key}
+                        data-zi={opt.key}
+                        type="button"
+                        aria-pressed={form.ziVariant === opt.key}
+                        onClick={() => {
+                          patch({ ziVariant: opt.key });
+                          if (!quick) showStep(2);
+                        }}
+                      >
+                        {opt.label}{opt.key === 'next' && lang === 'zh' && '（次日排）'}
+                        <small>{opt.hint}</small>
+                      </button>
+                    ))}
+                  </div>
+                </fieldset>
               )}
-            </div>
+            </>
           ) : (
-            <div>
-              <label className="sr-only" htmlFor="zi-clock">
-                {copy.clockAria}
-              </label>
+            <>
               <input
                 id="zi-clock"
+                aria-label={copy.clockAria}
                 type="time"
-                className="field-input"
-                value={`${String(Number(form.clockHour) || 0).padStart(2, '0')}:${String(Number(form.clockMinute) || 0).padStart(2, '0')}`}
+                value={hasClock ? formatClock(Number(form.clockHour), Number(form.clockMinute)) : ''}
                 onChange={(e) => {
-                  const m = /^(\d{1,2}):(\d{2})/.exec(e.target.value);
-                  if (m) handleClockChange(String(Number(m[1])), m[2]);
+                  const [clockHour = '', clockMinute = ''] = e.target.value.split(':');
+                  patch({ clockHour, clockMinute });
                 }}
               />
               <input type="hidden" name="clockHour" value={form.clockHour} />
               <input type="hidden" name="clockMinute" value={form.clockMinute} />
-            </div>
+            </>
           )}
-
-          {/* 排盘口径：一行人话，只在信息完整时显示 */}
-          {resolved.ok && resolved.resolved && (
-            <p className="mt-3 text-xs leading-relaxed text-ink-2" role="status">
-              {copy.chartDate(
-                resolved.resolved.year,
-                resolved.resolved.month,
-                resolved.resolved.day,
-                copy.shichen(
-                  SHICHEN_NAMES[resolved.resolved.hour],
-                  SHICHEN_NAMES_EN[resolved.resolved.hour],
-                ),
-              )}
-              {resolved.resolved.lateZi && copy.chartDateLate}
-            </p>
-          )}
+          {!dateError && fieldAlert}
         </div>
 
-        {/* 性别 */}
-        <div className="mb-8">
-          <span className="field-label" id="gender-label">
-            {copy.genderLabel}
-          </span>
-          <input type="hidden" name="gender" value={form.gender} />
-          <div
-            className="grid grid-cols-2 gap-3"
-            role="group"
-            aria-labelledby="gender-label"
-          >
-            {(['male', 'female'] as const).map((g) => {
-              const active = form.gender === g;
-              return (
+        <div className={styles.details} hidden={!quick && step !== 2}>
+          <fieldset>
+            <legend>{copy.genderLabel}</legend>
+            <input type="hidden" name="gender" value={form.gender} />
+            <div className={styles.choices}>
+              {(['male', 'female'] as const).map((gender) => (
                 <button
-                  key={g}
+                  key={gender}
+                  data-gender={gender}
                   type="button"
-                  aria-pressed={active}
-                  onClick={() => patch({ gender: g })}
-                  className={`inline-flex min-h-11 items-center justify-center rounded-lg border px-4 py-2.5 text-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu ${
-                    active
-                      ? 'border-zhu bg-zhu-soft text-ink'
-                      : 'border-line bg-surface text-ink-2 hover:border-ink-3'
-                  }`}
+                  aria-pressed={form.gender === gender}
+                  onClick={() => {
+                    patch({ gender });
+                    setSigned(true);
+                  }}
                 >
-                  {copy.gender[g]}
+                  {copy.gender[gender]}
                 </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Desktop submit — hidden on mobile so only sticky bar is tabbable */}
-        <div className="hidden md:block">
-          <SubmitButton
-            canSubmit={resolved.ok}
-            pending={formPending}
-            disabledLabel={
-              hasMissing
-                ? copy.disabledDate(copy.joinParts(missingParts))
-                : copy.disabledDateFix
-            }
-          />
-        </div>
-        <p
-          id="chart-submit-status"
-          className="mt-3 min-h-5 text-xs text-ink-2"
-          aria-live={attemptedSubmit && !resolved.ok ? 'polite' : undefined}
-        >
-          {/* 信息完整时保持安静（「将按 X 年 X 月排盘」已在时辰区显示），别再重复一句 */}
-          {resolved.ok ? '' : submitHint}
-        </p>
-      </form>
-
-      {/* Mobile sticky submit — 常驻：表单不完整时禁用态并说明缺什么，不再消失 */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 print:hidden md:hidden" aria-busy={formPending || undefined}>
-        <div className="pointer-events-auto border-t border-line/80 bg-surface-2/90 px-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur">
-          <div className="mx-auto w-full max-w-6xl">
-            <SubmitButton
-              canSubmit={resolved.ok}
-              pending={formPending}
-              form="birth-form"
-              disabledLabel={
-                hasMissing
-                  ? copy.disabledDate(copy.joinParts(missingParts))
-                  : copy.disabledDateFix
-              }
+              ))}
+            </div>
+          </fieldset>
+          <div>
+            <label htmlFor="zi-name">{copy.nameLabel}</label>
+            <input
+              id="zi-name"
+              name="name"
+              type="text"
+              maxLength={24}
+              autoComplete="nickname"
+              enterKeyHint="go"
+              autoCapitalize="words"
+              spellCheck={false}
+              placeholder={copy.namePlaceholder}
+              value={form.name}
+              onChange={(e) => {
+                patch({ name: e.target.value });
+                setSigned(true);
+              }}
             />
           </div>
         </div>
-      </div>
 
-      {/* 星册 */}
-      <aside className="panel p-5" aria-labelledby="history-heading">
-        <div className="mb-4 flex items-start justify-between gap-2">
-          <div>
-            <h2 id="history-heading" className="text-xs font-medium tracking-wide2 text-ink-2">
-              {copy.libraryTitle}
-              {history.length > 0 && (
-                <span className="ml-2 hidden font-normal text-ink-3 tabular-nums md:inline">
-                  {copy.libraryCount(history.length)}
-                </span>
-              )}
-            </h2>
-            <p className="mt-1 text-2xs leading-relaxed text-ink-2">
-              {copy.libraryNote}
-              {history.length >= MAX_ENTRIES && copy.libraryFull(MAX_ENTRIES)}
-            </p>
+        <div>
+          <div id="chart-submit-status" className={styles.status} aria-live="polite">
+            {!alert && !pickHour && preview && (final || step === 1) && (
+              <p>
+                {copy.chartDate(
+                  preview.year,
+                  preview.month,
+                  preview.day,
+                  copy.shichen(SHICHEN_NAMES[preview.hour], SHICHEN_NAMES_EN[preview.hour]),
+                )}
+                {preview.lateZi && copy.chartDateLate}
+              </p>
+            )}
           </div>
+          <div className={styles.actions}>
+            {!quick && step > 0 && (
+              <button type="button" id="birth-prev" onClick={() => showStep((step - 1) as Step)}>
+                {copy.previous}
+              </button>
+            )}
+            {pickHour ? <span className={styles.tapHint}>{lang === 'zh' ? '点选时段就能继续' : 'Tap a time to continue'}</span> :
+              <SubmitButton label={final ? copy.submit : copy.next[step === 1 || preview ? 1 : 0]} />}
+          </div>
+        </div>
+      </form>
+
+      <aside className={styles.library} hidden={!libraryOpen} aria-labelledby="history-heading">
+        <div className="flex items-center justify-between gap-2">
+          <h2 id="history-heading" tabIndex={-1}>
+            {copy.libraryTitle}
+            {history.length > 0 && <small>{copy.libraryCount(history.length)}</small>}
+          </h2>
           {history.length > 0 && (
             <button
               type="button"
@@ -558,130 +474,104 @@ export default function BirthForm({
                   });
                 }
               }}
-              className="inline-flex min-h-9 shrink-0 items-center rounded-lg px-3 py-2 text-2xs text-ink-2 transition-colors hover:text-zhu focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu"
+              className="min-h-11 px-2 text-xs text-ink-2"
             >
               {copy.libraryClear}
             </button>
           )}
         </div>
 
-        {history.length === 0 ? (
-          <div className="flex items-center gap-3 py-1">
-            <p className="text-2xs leading-relaxed text-ink-2">{copy.libraryEmpty}</p>
-          </div>
+        {ready && history.length === 0 ? (
+          <p className={styles.note}>{copy.libraryEmpty}</p>
         ) : (
-          <>
-            {/* 移动端默认折叠成一行；桌面端隐藏此开关 */}
-            <button
-              type="button"
-              onClick={() => setLibraryOpen((v) => !v)}
-              aria-expanded={libraryOpen}
-              aria-controls="history-list"
-              className="mb-2 flex w-full items-center justify-between gap-2 rounded-lg border border-lineSoft bg-paper/40 px-3 py-2 text-2xs text-ink-2 transition-colors hover:border-ink-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu md:hidden"
-            >
-              <span>{copy.librarySaved(history.length)}</span>
-              <span className="flex items-center gap-1">
-                {libraryOpen ? copy.collapse : copy.expand}
-                <span
-                  aria-hidden="true"
-                  className={`transition-transform ${libraryOpen ? 'rotate-180' : ''}`}
-                >
-                  ▾
-                </span>
-              </span>
-            </button>
-
-            <ul
-              id="history-list"
-              className={`${libraryOpen ? 'block' : 'hidden'} max-h-[28rem] space-y-2 overflow-y-auto overscroll-contain pr-0.5 md:block`}
-            >
-              {history.map((entry) => {
-                const url = chartUrl(entry.form);
-                return (
-                  <li key={entry.id}>
-                    {/*
-                      行语义：点行 = 回填到表单（主操作，本页就是表单）；
-                      「命盘」链接直达盘页；重命名 / 删除是两个独立小按钮。
-                    */}
-                    <div className="group flex items-center gap-1">
-                      <button
-                        type="button"
-                        title={copy.fillBackTitle}
-                        aria-label={copy.fillBack(entry.label)}
-                        onClick={() => onPickHistory(entry)}
-                        className="flex min-h-12 min-w-0 flex-1 flex-col justify-center rounded-lg border border-lineSoft bg-paper/50 px-3 py-1.5 text-left transition-colors hover:border-zhu focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu"
-                      >
-                        <span className="block truncate text-xs text-ink">{entry.label}</span>
-                        <span className="mt-0.5 block truncate text-2xs text-ink-2">
-                          {copy.entryDate(
-                            Number(entry.form.year),
-                            Number(entry.form.month),
-                            Number(entry.form.day),
-                          )}
-                          {' · '}
-                          {entry.form.timeMode === 'clock'
-                            ? `${formatClock(Number(entry.form.clockHour), Number(entry.form.clockMinute))}`
-                            : entry.form.shichen === ''
-                              ? copy.partTime
-                              : copy.entryTimeShichen(
-                                  SHICHEN_NAMES[entry.form.shichen],
-                                  SHICHEN_NAMES_EN[entry.form.shichen],
-                                )}
-                          {' · '}
-                          {copy.gender[entry.form.gender]}
-                        </span>
-                      </button>
-                      {url && (
-                        <Link
-                          href={url}
-                          title={copy.viewChartTitle}
-                          className="inline-flex min-h-9 shrink-0 items-center rounded-lg border border-lineSoft bg-surface px-2.5 text-2xs text-zhu transition-colors hover:border-zhu focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu"
-                        >
-                          {copy.viewChart}
-                        </Link>
-                      )}
-                      <button
-                        type="button"
-                        aria-label={copy.rename(entry.label)}
-                        title={copy.renameTitle}
-                        onClick={() => {
-                          const next = window.prompt(copy.renamePrompt, entry.label);
-                          if (next !== null) rename(entry.id, next);
-                        }}
-                        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-2xs text-ink-2 transition-colors hover:bg-surface hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu"
-                      >
-                        <span aria-hidden="true">✎</span>
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={copy.remove(entry.label)}
-                        title={copy.removeTitle}
-                        onClick={() => {
-                          const victim = remove(entry.id);
-                          if (victim) {
-                            setToast({
-                              text: copy.removedProfile(victim.label),
-                              undo: () => {
-                                restore(victim.id);
-                                setToast(null);
-                              },
-                            });
-                          }
-                        }}
-                        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-sm text-ink-2 transition-colors hover:bg-zhu-soft/40 hover:text-zhu focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu"
-                      >
-                        <span aria-hidden="true">×</span>
-                      </button>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          </>
+          <ul id="history-list">
+            {history.map((entry) => {
+              const url = chartUrl(entry.form);
+              return (
+                <li key={entry.id}>
+                  <button
+                    type="button"
+                    title={copy.fillBackTitle}
+                    aria-label={copy.fillBack(entry.label)}
+                    onClick={() => onPickHistory(entry)}
+                    className={styles.profile}
+                  >
+                    <span>{entry.label}</span>
+                    <small>
+                      {copy.entryDate(Number(entry.form.year), Number(entry.form.month), Number(entry.form.day))}
+                      {' · '}
+                      {entry.form.timeMode === 'clock'
+                        ? formatClock(Number(entry.form.clockHour), Number(entry.form.clockMinute))
+                        : entry.form.shichen === ''
+                          ? copy.partTime
+                          : copy.entryTimeShichen(
+                              SHICHEN_NAMES[entry.form.shichen],
+                              SHICHEN_NAMES_EN[entry.form.shichen],
+                            )}
+                      {' · '}
+                      {copy.gender[entry.form.gender]}
+                    </small>
+                  </button>
+                  {url && (
+                    <Link href={topic ? topicUrl(url, topic) : url} title={copy.viewChartTitle}>{copy.viewChart}</Link>
+                  )}
+                  <button
+                    type="button"
+                    aria-label={copy.rename(entry.label)}
+                    title={copy.renameTitle}
+                    onClick={() => {
+                      const next = window.prompt(copy.renamePrompt, entry.label);
+                      if (next !== null) rename(entry.id, next);
+                    }}
+                  >
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M16 4a3 3 0 0 1 4 4L8 20l-5 1 1-5zM14 6l4 4" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={copy.remove(entry.label)}
+                    title={copy.removeTitle}
+                    onClick={() => {
+                      const victim = remove(entry.id);
+                      if (victim) {
+                        setToast({
+                          text: copy.removedProfile(victim.label),
+                          undo: () => {
+                            restore(victim.id);
+                            setToast(null);
+                          },
+                        });
+                      }
+                    }}
+                  >
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M3 6h18 M6 6l1 15h10l1-15 M9 6V3h6v3 M10 10v7 M14 10v7" />
+                    </svg>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
         )}
+        <p className={styles.note}>
+          {copy.libraryNote}
+          {history.length >= MAX_ENTRIES && copy.libraryFull(MAX_ENTRIES)}
+        </p>
+        <button type="button" className={styles.submit} onClick={returnToForm}>
+          {edited ? (lang === 'zh' ? '回去接着填' : 'Resume entry') : copy.pageTitle}
+        </button>
       </aside>
 
-      {toast && <Toast text={toast.text} undo={toast.undo} undoLabel={copy.undo} />}
+      <Link className={styles.back} href="/">{copy.backLink}</Link>
+      {toast && (
+        <div role="status" className={styles.toast}>
+          <span>{toast.text}</span>
+          {toast.undo && (
+            <button type="button" onClick={toast.undo}>{copy.undo}</button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

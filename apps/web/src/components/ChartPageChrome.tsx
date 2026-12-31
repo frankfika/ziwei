@@ -127,7 +127,7 @@ export function ChartDetails({
       )}
       <div className="flex flex-wrap gap-3 border-t border-lineSoft pt-2">
         <Link
-          href="/"
+          href="/new"
           className="text-ink underline underline-offset-2 transition-colors hover:text-zhu focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu"
         >
           {copy.recast}

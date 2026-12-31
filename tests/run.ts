@@ -34,6 +34,9 @@ const SUITE_FILES = [
   'tests/cpx.test.ts',
   'tests/quota_copy.test.ts',
   'tests/i18n_copy.test.ts',
+  'tests/chart_topic.test.ts',
+  'tests/reading_flow.test.ts',
+  'tests/reading_sections.test.ts',
 ];
 
 /** 一个文件跑完的结果 */

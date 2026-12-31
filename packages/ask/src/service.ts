@@ -20,6 +20,7 @@ import {
   type AskFocus,
   type AskTurn,
   type BuiltPrompt,
+  type BuildAskPromptInput,
 } from './prompt';
 import { resolveProviderFromEnv, describeProviderEnv } from './providers/env';
 import {
@@ -46,7 +47,7 @@ export interface AskServiceOptions {
   temperature?: number;
   /** 回答语言（默认 zh）：进 prompt 的语言行与回答要求，不影响检索。 */
   answerLang?: AnswerLang;
-  brief?: boolean;
+  replyStyle?: BuildAskPromptInput['replyStyle'];
 }
 
 export type AskResult =
@@ -115,7 +116,7 @@ export class AskService {
   private readonly maxTokens?: number;
   private readonly temperature?: number;
   private readonly answerLang: AnswerLang;
-  private readonly brief: boolean;
+  private readonly replyStyle: BuildAskPromptInput['replyStyle'];
 
   constructor(opts: AskServiceOptions = {}) {
     this.service = opts.service ?? new ZiweiService();
@@ -124,7 +125,7 @@ export class AskService {
     this.maxTokens = opts.maxTokens;
     this.temperature = opts.temperature;
     this.answerLang = opts.answerLang ?? 'zh';
-    this.brief = opts.brief ?? false;
+    this.replyStyle = opts.replyStyle;
   }
 
   /**
@@ -145,7 +146,7 @@ export class AskService {
       dimensions: reading.dimensions,
       maxContextChars: this.maxContextChars,
       answerLang: this.answerLang,
-      brief: this.brief,
+      replyStyle: this.replyStyle,
     });
     return { prompt, chart };
   }
@@ -245,7 +246,7 @@ export class AskService {
       ...(fortuneNote ? { fortuneNote } : {}),
       maxContextChars: this.maxContextChars,
       answerLang: this.answerLang,
-      brief: this.brief,
+      replyStyle: this.replyStyle,
     });
 
     return {
@@ -324,7 +325,7 @@ export class AskService {
     birth: Birth,
     question: string,
     turns?: AskTurn[],
-    options?: { focus?: AskFocus; thinking?: 'enabled' | 'disabled' },
+    options?: { focus?: AskFocus; thinking?: 'enabled' | 'disabled'; signal?: AbortSignal },
   ): AsyncGenerator<AskStreamEvent> {
     const prepared = this.prepare(birth, question, turns, options);
     if (prepared.status === 'not-covered') {
@@ -341,6 +342,7 @@ export class AskService {
     if (typeof provider.stream !== 'function') {
       // 不支持流式的老 provider：一次问完，整段吐出去
       const response = await provider.complete({
+        signal: options?.signal,
         system: prompt.system,
         user: prompt.user,
         maxTokens: this.maxTokens,
@@ -353,6 +355,7 @@ export class AskService {
       yield { type: 'delta', text: full };
     } else {
       for await (const event of provider.stream({
+        signal: options?.signal,
         system: prompt.system,
         user: prompt.user,
         maxTokens: this.maxTokens,

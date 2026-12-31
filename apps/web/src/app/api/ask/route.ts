@@ -127,7 +127,9 @@ export async function POST(request: Request) {
   const provider = userProvider ?? (deep && deepModel
     ? resolveProviderFromEnv({ ...process.env, ZIWEI_ASK_MODEL: deepModel })
     : undefined);
-  const options = { provider, answerLang: lang, brief: !deep };
+  const builtInMiniMax = !userProvider && /^https:\/\/api\.minimax(?:i\.com|\.io)(?:\/|$)/i.test(
+    process.env.ZIWEI_ASK_BASE_URL ?? '',
+  );
   const turns = parseTurns(str(formData, 'turns'));
 
   // 页内追问焦点：来自哪个解读维度 / 宫位 / 时间层（未知值在 prompt 层会被忽略）
@@ -159,19 +161,30 @@ export async function POST(request: Request) {
       };
       // 额度：提问前已占好一次；只有走到 done 才算用掉，其余结局（未覆盖 / 报错 / 断流）退还
       let consumed = false;
+      let firstTextTimer: ReturnType<typeof setTimeout> | undefined;
       try {
         // 思考型模型（MiniMax-M3 等）把思考 token 吃进 max_tokens 预算，预算小了正文整段为空。
         // 第一次空正文时自动加大预算重试一次 —— 不让用户自己去改设置。
         const baseBudget = userCfg?.maxTokens ?? 8000;
         const RETRY_BUDGET = Math.max(32000, baseBudget * 2);
+        let timedOut = false;
         let finalEmptyError = false;
         let notified = false;
 
         for (let attempt = 0; attempt < 2; attempt++) {
+          // 只在尚未显示正文时尝试一次快速回答，不切换用户自带的服务。
+          const fallback = attempt > 0 && builtInMiniMax;
+          const detailed = deep && !fallback;
           const svc = new AskService({
-            ...options,
-            ...(attempt ? { maxTokens: RETRY_BUDGET } : {}),
+            provider: fallback ? undefined : provider,
+            answerLang: lang,
+            replyStyle: detailed ? 'detailed' : 'brief',
+            ...(attempt && !timedOut ? { maxTokens: RETRY_BUDGET } : {}),
           });
+          const wait = new AbortController();
+          if (builtInMiniMax) {
+            firstTextTimer = setTimeout(() => wait.abort(), detailed ? 20000 : 12000);
+          }
           let emptyThisAttempt = false;
 
           for await (const ev of svc.askStream(
@@ -180,10 +193,18 @@ export async function POST(request: Request) {
             turns,
             {
               ...(Object.keys(focus).length > 0 ? { focus } : {}),
-              thinking: deep ? 'enabled' : 'disabled',
+              // 内置 MiniMax 通过切换模型和材料深度提供详解，两个模型均限制等待时间。
+              thinking: detailed && !builtInMiniMax ? 'enabled' : 'disabled',
+              signal: builtInMiniMax ? wait.signal : undefined,
             },
           )) {
+            if (wait.signal.aborted) {
+              timedOut = true;
+              emptyThisAttempt = true;
+              break;
+            }
             if (ev.type === 'delta') {
+              if (ev.text.trim()) clearTimeout(firstTextTimer);
               send({ type: 'delta', text: ev.text });
             } else if (ev.type === 'thinking') {
               if (!notified) send({ type: 'thinking' });
@@ -216,6 +237,7 @@ export async function POST(request: Request) {
             }
           }
 
+          clearTimeout(firstTextTimer);
           if (!emptyThisAttempt) break;
           if (attempt === 1) finalEmptyError = true;
         }
@@ -239,6 +261,7 @@ export async function POST(request: Request) {
         }
         send({ type: 'error', message });
       } finally {
+        clearTimeout(firstTextTimer);
         // 失败不扣次：没走到 done 的一切结局（报错 / 未覆盖 / 提前断流）都退还这一次
         if (refund && !consumed) refund();
         try {

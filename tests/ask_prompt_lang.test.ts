@@ -71,7 +71,7 @@ export const suite = async (t: Tester): Promise<void> => {
   await t.test('简答先给重点，保留焦点、语种和材料边界', () => {
     for (const lang of ['zh', 'en'] as const) {
       const result = buildAskPrompt({
-        ...BASE, answerLang: lang, brief: true, focus: { dimension: 'love' },
+        ...BASE, answerLang: lang, replyStyle: 'brief', focus: { dimension: 'love' },
         dimensions: DIMENSIONS.map(d => ({ ...d, text: d.text.repeat(250) })),
       });
       assert.ok(result.system.includes('第一句直接给判断'));
@@ -80,6 +80,9 @@ export const suite = async (t: Tester): Promise<void> => {
       assert.equal(result.selected[0].key, 'love');
       assert.ok(result.selected.every(d => d.includedChars <= 1600));
       assert.ok(!result.user.includes('一层层倒推'));
+      const detail = buildAskPrompt({ ...BASE, answerLang: lang, replyStyle: 'detailed' });
+      assert.ok(detail.system.includes('两条依据') && detail.system.includes('不得预测'));
+      assert.ok(!detail.system.includes('开口先把'));
     }
   });
 

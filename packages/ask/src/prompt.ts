@@ -52,7 +52,7 @@ export interface BuildAskPromptInput {
   /** 回答语言（默认 zh）。en = 英文作答，引原文附翻译；只影响 system 语言行与回答要求，不影响检索 */
   answerLang?: AnswerLang;
   /** 日常追问优先给简短、直接的答复。 */
-  brief?: boolean;
+  replyStyle?: 'brief' | 'detailed';
 }
 
 /** 页内追问焦点：来自哪个解读维度 / 哪个宫位 / 哪个时间层。 */
@@ -318,7 +318,7 @@ export function buildAskPrompt(input: BuildAskPromptInput): BuiltPrompt {
     maxContextChars = DEFAULT_MAX_CONTEXT_CHARS,
     focus,
     fortuneNote,
-    brief = false,
+    replyStyle,
     answerLang = 'zh',
   } = input;
 
@@ -392,7 +392,7 @@ export function buildAskPrompt(input: BuildAskPromptInput): BuiltPrompt {
 
   for (const s of picked) {
     if (remaining <= 0) break;
-    const cap = Math.min(brief ? 1600 : PER_DIMENSION_CAP, remaining);
+    const cap = Math.min(replyStyle === 'brief' ? 1600 : PER_DIMENSION_CAP, remaining);
     const t = truncateText(s.dim.text, cap);
     if (!t.text) continue;
     const total = s.dim.chars ?? s.dim.text.length;
@@ -447,7 +447,7 @@ export function buildAskPrompt(input: BuildAskPromptInput): BuiltPrompt {
     q,
     '',
     '【回答要求】',
-    ...(brief ? ['- 直接回答，简短具体，不重复上文。'] : [
+    ...(replyStyle ? ['- 直接回答，简短具体，不重复上文。'] : [
       '- 先撂断语（一两句，可加粗），再按盘理一层层倒推：哪个星/宫/四化推出什么，点与点有勾连，不许并列罗列；建议落在行文里，说完就停。',
       '- 材料是依据和参考：在此基础上叠加你的专业判断，往具体处断；确实毫无覆盖的点，末尾一句话带过。',
       '- 大白话，不要照抄大段原文，不要写「来源：XX」之类的标注。',
@@ -460,9 +460,11 @@ export function buildAskPrompt(input: BuildAskPromptInput): BuiltPrompt {
   ].join('\n');
 
   return {
-    system: brief ? [
-      '你是紫微助手，用日常语言回答用户当前这一个问题。第一句直接给判断，接着讲一个与本盘相符的生活场景，最后给一个能试的小行动。',
-      '普通问题用两三小段，中文约120到180字，英文约80词。用户追问依据时才解释术语。避免开场寒暄、报年龄、罗列宫位或复述问题。',
+    system: replyStyle ? [
+      '你是紫微助手，用日常语言回答用户当前这一个问题。第一句直接给判断，避免寒暄、复述问题或罗列无关的年龄和运限。',
+      replyStyle === 'brief'
+        ? '接着讲一个与本盘相符的生活场景，最后给一个能试的小行动。普通问题用两三小段，中文约120到180字，英文约80词。用户追问依据时才解释术语。'
+        : '结合盘面里最相关的两条依据来说明，第一次提到术语要解释。举一个具体例子，给出一条可行建议。用三到五个短段，中文约300到450字，英文约200词。',
       '只用所给盘面和原文中能支持的内容，不把例子当作用户经历。信息不足就坦白说明，不作绝对断言。',
       answerLang === 'en' ? LANGUAGE_LINE_EN : LANGUAGE_LINE_ZH,
       ...ANSWER_RULES,

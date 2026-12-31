@@ -93,11 +93,18 @@ export function threadNumbers(threads: AskThread[]): Map<string, number> {
   return result;
 }
 
+export function matchingMessage(thread: AskThread, query: string) {
+  const q = query.trim().toLowerCase();
+  if (!q) return;
+  // 直接问过的那一句优先于回答中顺带提到的相同字眼。
+  return thread.messages.find(m => m.question.toLowerCase().includes(q))
+    ?? thread.messages.find(m => m.answer.toLowerCase().includes(q));
+}
+
 export function matchesThread(thread: AskThread, query: string) {
   const q = query.trim().toLowerCase();
-  const includes = (s?: string) => s?.toLowerCase().includes(q);
-  return !q || includes(thread.title) || includes(threadTopic(thread)?.label)
-    || thread.messages.some(m => includes(m.question) || includes(m.answer));
+  return !q || thread.title.toLowerCase().includes(q)
+    || !!threadTopic(thread)?.label?.toLowerCase().includes(q) || !!matchingMessage(thread, q);
 }
 
 export function newId(prefix: string) {

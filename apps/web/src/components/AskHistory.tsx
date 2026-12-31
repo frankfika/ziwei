@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLang } from '@/lib/lang';
 import { CHAT_COPY } from '@/lib/chatCopy';
-import { matchesThread, threadTitle, threadTopic, type AskThread, type AskTopic } from '@/lib/askSessions';
+import { matchingMessage, matchesThread, type AskMessage, threadTitle, threadTopic, type AskThread, type AskTopic } from '@/lib/askSessions';
 import type { useAskThread } from '@/lib/askThreads';
 import type { Exchange } from './useAskExchange';
 import styles from './AskHistory.module.css';
@@ -13,8 +13,8 @@ interface Props {
   numbers: Map<string, number>;
   topicLabel: (topic: AskTopic | null) => string | undefined;
   subjectName?: string;
-  onOpen: (thread: AskThread) => void;
-  onNew: (from?: AskThread) => void;
+  onOpen: (thread: AskThread, match?: AskMessage) => void;
+  onNew: (from?: AskThread, message?: AskMessage) => void;
   onDelete: (id: string, title: string) => void;
   onBack: () => void;
   sheetExtra?: ReactNode;
@@ -33,18 +33,14 @@ function dateLabel(timestamp: number, lang: 'zh' | 'en') {
   return day + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
 }
 
-function preview(thread: AskThread, query: string) {
+function preview(thread: AskThread, query: string, hit?: AskMessage) {
   const q = query.toLowerCase().trim();
   const last = thread.messages.at(-1);
   let text = last && last.question !== threadTitle(thread) ? last.question : last?.answer ?? '';
-  if (q) {
-    for (const m of thread.messages) {
-      const match = [m.question, m.answer].find(s => s !== threadTitle(thread) && s.toLowerCase().includes(q));
-      if (!match) continue;
-      const start = Math.max(0, match.toLowerCase().indexOf(q) - 8);
-      text = (start ? '…' : '') + match.slice(start);
-      break;
-    }
+  if (hit) {
+    const match = hit.question.toLowerCase().includes(q) ? hit.question : hit.answer;
+    const start = Math.max(0, match.toLowerCase().indexOf(q) - 8);
+    text = match === threadTitle(thread) ? hit.answer : (start ? '…' : '') + match.slice(start);
   }
   return text.slice(0, 130).replace(/[#>*_\x60]/g, '').replace(/\s+/g, ' ').trim();
 }
@@ -158,7 +154,8 @@ export default function AskHistory({
             const busy = !!exchange?.pendingQuestion;
             const topic = topicLabel(threadTopic(t));
             const draft = exchange?.question?.trim();
-            const snippet = exchange?.pendingQuestion || draft || preview(t, query);
+            const hit = matchingMessage(t, query);
+            const snippet = hit ? preview(t, query, hit) : exchange?.pendingQuestion || draft || preview(t, query);
             const label = busy ? (zh ? '回答中' : 'Replying')
               : !t.messages.length ? (exchange?.transient ? (zh ? '未完成' : 'Unfinished') : (zh ? '草稿' : 'Draft'))
               : t.archivedAt && !trash ? (zh ? '已归档' : 'Archived') : draft && !trash ? (zh ? '草稿' : 'Draft') : '';
@@ -182,7 +179,7 @@ export default function AskHistory({
               <li key={t.id} data-current={current || undefined} data-history-item>
                 <div className={styles.row}>
                   {trash ? <div className={styles.open}>{fields}</div> : (
-                    <button type="button" className={styles.open} onClick={() => onOpen(t)}
+                    <button type="button" className={styles.open} onClick={() => onOpen(t, hit)}
                       aria-current={current || undefined} data-open-chat>{fields}</button>
                   )}
                   {t.messages.length > 0 && !busy && (
@@ -216,7 +213,9 @@ export default function AskHistory({
                         toggle('');
                       }}>{copy.destroyThread}</button>
                     ) : <>
-                      <button type="button" onClick={() => onNew(t)}>{zh ? '用首问新开' : 'Reuse first question'}</button>
+                      <button type="button" onClick={() => onNew(t, hit)}>
+                        {hit ? (zh ? '单独问' : 'Ask separately') : (zh ? '用首问新开' : 'Reuse first question')}
+                      </button>
                       <button type="button" onClick={() => setRename(t.id)}>{copy.renameThread}</button>
                       <button type="button" onClick={() => { history.setArchived(t.id, !t.archivedAt); toggle(''); }}>
                         {t.archivedAt ? copy.unarchiveThread : copy.archiveThread}

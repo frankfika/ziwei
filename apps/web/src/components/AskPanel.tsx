@@ -11,7 +11,7 @@
  *  · provider 未配置 / 样本库未覆盖，**原样显示服务端给的说明**，不自己编措辞。
  */
 
-import { Fragment, useEffect, useId, useRef, useState, type ReactNode, type SetStateAction } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useId, useRef, useState, type ReactNode, type SetStateAction } from 'react';
 import Link from 'next/link';
 import { useLang } from '@/lib/lang';
 import { CHAT_COPY } from '@/lib/chatCopy';
@@ -303,13 +303,18 @@ export default function AskPanel({
   /** 首屏只渲染最近 N 条，顶部「显示更早」按页往前翻（长会话不全量进 DOM） */
   const PAGE = 15;
   const [showCount, setShowCount] = useState(PAGE);
-  // 换对话时回到只显示最近一页
-  useEffect(() => {
-    stickRef.current = true;
+  // 搜到较早的问答也可以直达，只额外渲染从目标到最新一条的内容。
+  const [hit, setHit] = useState<{ thread: string; message: string } | null>(null);
+  const hitId = hit?.thread === activeId ? hit.message : undefined;
+  const locate = useRef(false);
+  useLayoutEffect(() => {
+    const index = hitId ? messages.findIndex(m => m.id === hitId) : -1;
+    locate.current = index >= 0;
+    stickRef.current = !locate.current;
     setShowJump(false);
-    setShowCount(PAGE);
-    setFoldedOpen(new Set());
-  }, [activeId]);
+    setShowCount(index >= 0 ? Math.max(PAGE, messages.length - index) : PAGE);
+    setFoldedOpen(new Set(hitId ? [hitId] : []));
+  }, [activeId, hit]);
   const earlierCount = Math.max(0, messages.length - showCount);
   const shownMessages = messages.slice(-showCount);
   /** 点「显示更早」时记住滚动位置，prepend 后还原（不然视线被顶飞） */
@@ -375,16 +380,18 @@ export default function AskPanel({
     requestAnimationFrame(() => historyButton.current?.focus({ preventScroll: true }));
   }
 
-  function handleSelectThread(thread: AskThread) {
+  function handleSelectThread(thread: AskThread, match?: AskMessage) {
+    setHit(match ? { thread: thread.id, message: match.id } : null);
     history.selectThread(thread);
     setUndoToast(null);
     closeHistory();
   }
 
   // 再问相同问题时只复制文字。由用户确认发送，新会话的上文始终为空。
-  function handleNewThread(from?: AskThread) {
+  function handleNewThread(from?: AskThread, message = from?.messages[0]) {
+    setHit(null);
     const draft = history.newThread(from ? threadTopic(from) : seed ? focus : null);
-    if (from?.messages[0]) edit(draft.id, from.messages[0].question);
+    if (message) edit(draft.id, message.question);
     const previous = pendingQuestion || messages.at(-1)?.question;
     setLastQuestion(!from && previous ? { id: draft.id, text: previous } : null);
     hideHistory();
@@ -501,8 +508,15 @@ export default function AskPanel({
     if (!visible) return;
     const frame = requestAnimationFrame(() => {
       const el = scrollRef.current;
-      const turn = pendingRef.current ?? lastMessageRef.current;
       if (!el) return;
+      const match = locate.current && el.querySelector<HTMLElement>('[data-search-hit]');
+      if (match) {
+        el.scrollTop += match.getBoundingClientRect().top - el.getBoundingClientRect().top - 16;
+        locate.current = false;
+        setShowJump(el.scrollHeight - el.scrollTop - el.clientHeight > 240);
+        return;
+      }
+      const turn = pendingRef.current ?? lastMessageRef.current;
       if (transient) el.scrollTop = el.scrollHeight;
       if (!turn || transient) {
         setShowJump(false);
@@ -513,13 +527,14 @@ export default function AskPanel({
       setShowJump(el.scrollHeight - el.scrollTop - el.clientHeight > 240);
     });
     return () => cancelAnimationFrame(frame);
-  }, [activeId, pendingQuestion, latestId, stream, transient, visible]);
+  }, [activeId, hit, pendingQuestion, latestId, stream, transient, visible]);
 
   function submit(q: string, chip?: AskTopic) {
     if (!q.trim() || !activeThread) return;
     if (voice.active) voice.cancel();
     else voice.clear();
     stickRef.current = true;
+    if (hit) setHit(null);
     setExpanded(true);
     // 话题只决定模型参考哪一篇。新建、续聊、切换由会话 id 决定。
     const topic = chip && !messages.length
@@ -812,10 +827,23 @@ export default function AskPanel({
                     {sepEl}
                     <div
                       ref={isLatest ? lastMessageRef : undefined}
+                      data-search-hit={m.id === hitId || undefined}
                       className={`${answerStyles.turn} font-sans`}
                       {...(isLatest ? { 'data-ask-state': 'ok' } : {})}
                     >
-                      <p className={answerStyles.question}>{m.question}</p>
+                      <div className={answerStyles.questionRow}>
+                        {messages.length > 1 && (
+                          <button type="button" data-ask-separately onClick={() => handleNewThread(activeThread, m)}
+                            title={zh ? '只带这句到新对话，确认后发送' : 'Copy just this question into a new chat'}>
+                            <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor"
+                              strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <path d="M3 16v-3a6 6 0 0 1 6-6h7m-4-4 4 4-4 4" />
+                            </svg>
+                            {zh ? '单独问' : 'New chat'}
+                          </button>
+                        )}
+                        <p className={answerStyles.question}>{m.question}</p>
+                      </div>
                       <div className={answerStyles.answer}>
                         <AnswerAvatar cited={m.cited} model={m.model} source={m.source} />
                         <AnswerBody text={m.answer} folded={folded} />

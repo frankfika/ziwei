@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import type { Tester } from './harness';
 import {
-  type AskThread, type ThreadsFile, appendAnswer, blankThread, matchesThread, remember,
+  type AskThread, type ThreadsFile, appendAnswer, blankThread, matchesThread, matchingMessage, remember,
   resumeThread, threadNumbers, threadTitle, threadTopic, topicKey, RETAIN_MS,
 } from '../apps/web/src/lib/askSessions';
 
@@ -47,6 +47,17 @@ export async function suite(t: Tester) {
     assert.equal(numbers.size, 2);
     assert.equal(numbers.get('t-older'), 1);
     assert.equal(numbers.get('t-newer'), 2);
+  });
+  await t.test('搜索定位到命中回答或问题的那一轮，优先匹配用户的原话', () => {
+    const thread = { ...legacy, messages: [
+      q('a', '天气不错？', '周末我想去爬山', 3),
+      q('b', '爬山要准备什么？', '带水就好', 5),
+      q('c', '最后一问', '随便聊聊', 6),
+    ] };
+    assert.equal(matchingMessage(thread, '  爬山 ')?.id, 'b');
+    assert.equal(matchingMessage(thread, '周末')?.id, 'a');
+    assert.equal(matchingMessage(thread, '事业'), undefined);
+    assert.equal(matchingMessage(thread, ''), undefined);
   });
   const career = { label: '事业', dimension: 'career' };
   const original: ThreadsFile = {

@@ -21,6 +21,28 @@
   box-shadow: 2px 2px 0 var(--comic-ink);
 }
 
+.questionRow {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 1.15rem;
+}
+.questionRow .question { min-width: 0; margin: 0 2px 0 0; }
+.questionRow button {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 550;
+  color: #235a51;
+}
+.questionRow button:hover { text-decoration: underline; text-underline-offset: 4px; }
+.turn[data-search-hit] .question { box-shadow: 2px 2px 0 var(--comic-ink), 0 0 0 4px #2e705834; }
+
 .answer {
   padding: .5rem clamp(.875rem, 3vw, 1.5rem) 1rem;
   border: 1.5px solid #644b36;

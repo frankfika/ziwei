@@ -23,7 +23,7 @@
   .sheet[open] { animation: slide 180ms ease-out; }
   @keyframes slide { from { transform: translateY(26px); opacity: .4; } }
 }
-.inner:not([hidden]), .stage { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.inner:not([hidden]), .pane, .stage { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 .stage { position: relative; color: var(--comic-ink); font-size: 16px; }
 .stage button, .stage a { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 .stage button:focus-visible, .stage a:focus-visible { outline: 3px solid #b74427; outline-offset: 1px; }
@@ -37,7 +37,7 @@
   border-bottom: 1px solid #392a1a27;
   padding: 7px 12px;
 }
-.history, .icon, .bar > a {
+.history, .newChat, .icon, .bar > a {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -48,36 +48,79 @@
   position: relative;
 }
 .bar > a { font-size: 14px; color: #21534a; font-weight: 600; }
-.history {
+.pane { min-width: 0; }
+.history, .newChat {
+  padding-inline: 8px;
+  gap: 5px;
+  font-size: 15px;
+  font-weight: 650;
+  white-space: nowrap;
+  flex: none;
+}
+.history span {
+  font-size: 13px;
+  border-radius: 12px;
+  min-width: 21px;
+  padding: 1px 5px;
+  background: #e3ecdf;
+  color: #20544a;
+}
+.newChat {
   margin-right: auto;
-  padding: 0 6px;
+  padding-inline: 12px;
+  color: #2f261c;
+  background: #ffdf86;
+  border: 1.5px solid #402d18;
+  border-radius: 18px;
+  box-shadow: 1px 2px 0 #402d18;
+}
+.newChat:active { transform: translateY(1px); box-shadow: none; }
+.icon { flex: none; }
+.sessionLine {
+  display: flex;
+  align-items: center;
   gap: 8px;
-  min-width: 0;
-  color: var(--comic-ink);
+  padding: 8px 18px;
+  background: #fffbf2;
+  border-bottom: 1px dashed #392a1a35;
+  font-size: 14px;
 }
-.history strong { font-size: 18px; white-space: nowrap; }
-.history span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 15px; color: #21534a; font-weight: 600; }
-.history svg, .icon { flex: none; }
-.menu {
+.sessionLine span, .sessionLine b, .context {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sessionLine b { max-width: 35%; color: #20544a; font-weight: 650; flex-shrink: 0; }
+.sessionLine span { min-width: 0; color: #574734; }
+.sessionLine strong { flex: none; color: #963c24; font-size: 13px; }
+.greeting > div { min-width: 0; }
+.context { display: flex; align-items: center; gap: 8px; color: #21534a; font-size: 15px; font-weight: 650; margin-bottom: 4px; }
+.context span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.context button { min-height: 44px; color: #99391b; font-size: 14px; font-weight: 650; text-decoration: underline; text-underline-offset: 4px; }
+.warning { padding: 6px 16px; color: #943119; background: #fff2df; font-size: 14px; }
+.toast {
+  display: flex;
   position: absolute;
-  inset: 58px 10px auto;
-  max-height: calc(100% - 70px);
-  overflow: auto;
-  overscroll-behavior: contain;
-  background: #fffcf4;
-  color: var(--comic-ink);
-  border: 2px solid;
-  border-radius: 16px;
-  padding: 4px 14px 14px;
-  z-index: 30;
-  box-shadow: 2px 3px 0 #372215;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  z-index: 5;
+  bottom: calc(62px + env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 90%;
+  width: max-content;
+  border-radius: 24px;
+  background: #342a20;
+  padding: 0 16px;
+  color: white;
+  font-size: 15px;
 }
-.menu button { font-size: 14px; min-height: 42px; }
-.menu p { font-size: 14px; }
+.toast button { min-height: 44px; min-width: 44px; color: #ffdf86; }
 .feed { min-height: 0; flex: 1; display: flex; flex-direction: column; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; padding: 16px clamp(14px, 4.2vw, 24px); }
 .welcome { margin: auto; width: min(100%, 430px); flex: none; }
 .greeting { display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 16px; }
-.greeting span { width: clamp(74px, 23vw, 106px); transform: rotate(-5deg); }
+.greeting > span { width: clamp(74px, 23vw, 106px); transform: rotate(-5deg); }
 .greeting h3 { font: 400 clamp(23px, 6.9vw, 30px)/1.24 var(--brush); transform: rotate(-2deg); }
 .greeting h3:lang(en) { font-family: inherit; font-size: 21px; font-weight: 700; transform: none; }
 .prompt {
@@ -159,16 +202,17 @@
 }
 @media (max-height: 600px) {
   .sheet, .sheet:has(.welcome, .failure, [data-first-wait]) { height: min(96dvh, var(--room)); bottom: var(--keyboard, 0px); }
-  .greeting span { width: 66px; }
+  .greeting > span { width: 66px; }
   .greeting { margin-bottom: 10px; }
   .prompt { min-height: 46px; padding-block: 9px; }
   .bar { padding-block: 3px; }
-  .menu { top: 50px; }
+
   .composer { padding-block: 7px max(9px, env(safe-area-inset-bottom)); }
 }
 @media (max-width: 365px) {
   .prompt { font-size: 15px; padding-inline: 10px; }
-  .bar { padding-inline: 7px; }
+  .bar { padding-inline: 6px; }
+  .newChat, .history { padding-inline: 6px; font-size: 14px; gap: 3px; }
   .greeting h3 { font-size: 22px; }
 }
 
@@ -177,7 +221,7 @@
 .failure button:first-child { background: #21534a; color: white; margin-left: 66px; }
 .sheet:has([data-typing]) { height: min(345px, 90dvh, var(--room)); }
 @media (max-width: 365px) {
-  .greeting span { width: 64px; }
+  .greeting > span { width: 64px; }
 }
 
 .input .mic { color: #21534a; background: transparent; }
@@ -194,3 +238,20 @@
   line-height: 1.5;
 }
 .dictation button { flex: none; min-height: 40px; padding: 0 8px; font-weight: 650; }
+
+.sheet:has([data-chat-history]) { height: min(88dvh, var(--room), 810px); }
+@media (min-width: 920px) {
+  .sheet:has([data-chat-history]) { height: min(780px, var(--room) - 48px); }
+}
+@media (max-height: 600px) {
+  .sheet:has([data-chat-history]) { height: min(96dvh, var(--room)); }
+  .sessionLine { padding-block: 4px; }
+}
+@media (max-width: 406px) {
+  .bar:has(a) .history span, .bar:has(a) .history svg { display: none; }
+}
+@media (max-width: 365px) {
+  .history span, .bar:has(a) .newChat svg { display: none; }
+  .bar:has(a) { padding-inline: 4px; gap: 0; }
+  .bar:has(a) .history, .bar:has(a) .newChat { padding-inline: 5px; }
+}

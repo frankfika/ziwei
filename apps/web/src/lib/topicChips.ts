@@ -1,6 +1,6 @@
 /**
  * 话题芯片：全站统一（首页对话壳 + 命盘页悬浮球）。
- * label（中文）作话题建档的稳定键，切语言不串库。
+ * 提问时传入对应篇目或运限，同一话题也可有多段独立对话。
  */
 import type { AskQuickPrompt } from '@/components/AskPanel';
 

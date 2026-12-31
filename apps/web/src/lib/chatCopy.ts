@@ -78,7 +78,6 @@ export interface ChatCopy {
   placeholderIdle: string;
   placeholderPending: string;
   queued: (q: string) => string;
-  maxNotice: (n: number) => string;
   thinking: string;
   thinkingNote: string;
   emptyAnswer: string;
@@ -212,7 +211,7 @@ const ZH: ChatCopy = {
   chartLink: '命盘',
   aiSettings: 'AI 设置',
   // 对话抽屉
-  manageAria: '对话管理',
+  manageAria: '历史对话',
   closeSheetAria: '关闭对话抽屉',
   profileAiAria: '档案与 AI',
   conversationsOf: (name) => (name ? `${name}的对话` : '对话'),
@@ -244,7 +243,7 @@ const ZH: ChatCopy = {
   backToBottom: '回到底部',
   expandAnswer: '展开全文',
   collapseAnswer: '收起',
-  storageFull: '本机存储不可用或已满，新回答可能保存失败。可在对话抽屉的「已删除」里清理空间。',
+  storageFull: '本机记录无法读写。新回答暂时只在本页，刷新前请先复制留存。',
   deepThinkOn: '● 深度思考：开',
   deepThinkOff: '○ 深度思考：关',
   deepThinkTitle: '平时先给简短回答。开启后会详细讲依据，等得久一些。',
@@ -254,7 +253,6 @@ const ZH: ChatCopy = {
   placeholderIdle: '问问感情、事业、今年如何…',
   placeholderPending: '正在回答中，可以先把下一句打好…',
   queued: (q) => `已排队：「${q}」—— 这条回答结束后自动发送`,
-  maxNotice: (n) => `这段对话只保留最近 ${n} 条，再往下问会挤掉最前面的 —— 想留档请另开一段新对话。`,
   thinking: '正在思考…',
   thinkingNote: '（过程仅作参考，以最终回答为准）',
   emptyAnswer: '模型这次没有产出正文。可以直接点重试，或换一个不带思考的模型。',
@@ -335,7 +333,7 @@ const EN: ChatCopy = {
   chartLink: 'Chart',
   aiSettings: 'AI settings',
   // 对话抽屉
-  manageAria: 'Conversations',
+  manageAria: 'Chat history',
   closeSheetAria: 'Close conversations',
   profileAiAria: 'Profiles & AI',
   conversationsOf: (name) => (name ? `${name}’s conversations` : 'Conversations'),
@@ -367,7 +365,7 @@ const EN: ChatCopy = {
   backToBottom: 'Back to bottom',
   expandAnswer: 'Read more',
   collapseAnswer: 'Show less',
-  storageFull: 'Local storage is unavailable or full — new answers may fail to save. Clear space under “Deleted” in the chat drawer.',
+  storageFull: 'Chat history is unavailable. Copy new replies before reloading this page.',
   deepThinkOn: '● Deep think: on',
   deepThinkOff: '○ Deep think: off',
   deepThinkTitle: 'Enable for more detail. Replies may take longer.',
@@ -377,7 +375,6 @@ const EN: ChatCopy = {
   placeholderIdle: 'Love, career, this year…',
   placeholderPending: 'Answering — you can draft the next one…',
   queued: (q) => `Queued: "${q}" — sent automatically when this answer finishes`,
-  maxNotice: (n) => `This chat keeps the last ${n} exchanges; older ones drop off — start a new conversation to keep a record.`,
   thinking: 'Thinking…',
   thinkingNote: '(reference only — the final answer is what counts)',
   emptyAnswer: 'The model produced no answer this time. Tap retry, or switch to a model without thinking.',

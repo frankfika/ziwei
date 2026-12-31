@@ -137,9 +137,11 @@
   gap: 15px;
   font-size: 14px;
 }
-.profile label { display: flex; align-items: center; gap: 3px; }
+.profile label { display: flex; align-items: center; gap: 3px; min-width: 0; }
+.profile label span, .profile a { white-space: nowrap; flex: none; }
+.profile [data-home-history] { color: #90371e; font-weight: 700; }
 .profile a, .profile select { line-height: 42px; min-height: 42px; font-weight: 600; color: var(--green); }
-.profile select { cursor: pointer; max-width: 9em; text-overflow: ellipsis; background: transparent; }
+.profile select { cursor: pointer; min-width: 0; max-width: 9em; text-overflow: ellipsis; background: transparent; }
 .profile a:hover { text-decoration: underline; }
 .topics { margin-top: clamp(38px, 6vh, 84px); }
 .topics h2, .sheet h2 {
@@ -257,7 +259,8 @@
   .topic > svg { top: 5%; right: 4%; }
   .topic small { font-size: 11px; }
   .topic { padding-inline: 4%; }
-  .profile { font-size: 12px; gap: 5px; }
+  .profile { font-size: 13px; gap: 9px; }
+  .profile label span { position: absolute; width: 1px; height: 1px; overflow: hidden; }
 }
 @media (max-width: 760px) {
   .home {
@@ -299,7 +302,7 @@
   .topic small { font-size: 10.5px; }
   .topic > span:first-child { width: 35%; }
   .primary, .draw { padding-inline: .32em; }
-  .profile { font-size: 12px; }
+  .profile { gap: 7px; }
 }
 
 .speech[data-answer=true] h1:not(:lang(en)) { font-size: clamp(27px, 4vw, 53px); }

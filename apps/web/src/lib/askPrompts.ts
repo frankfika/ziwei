@@ -19,7 +19,7 @@ const questions: Record<string, string[]> = {
   daxian: ['这十年的主线是什么？', '这步大限和上一步有什么不同？'],
 };
 
-export function askPrompts(seed: AskSeed, lang: 'zh' | 'en'): string[] {
+export function askPrompts(seed: Omit<AskSeed, 'id'>, lang: 'zh' | 'en'): string[] {
   if (lang === 'en') return [seed.question || 'What stands out in this part of my chart?', 'How might that show up in everyday life?'];
   if (seed.palace) return [`${seed.label || seed.palace}主要看什么？`, '这个宫位里哪颗星影响最大？', '能结合我的生活举个例子吗？'];
   return questions[seed.time || seed.dimension || 'overview'] ?? [seed.question || '这部分最值得关注的是什么？'];

@@ -69,6 +69,7 @@ export default function FloatingAsk({
   const dialog = useRef<HTMLDialogElement>(null);
   const [showConfig, setShowConfig] = useState(false);
   const [seed, setSeed] = useState<AskSeed | null>(null);
+  const entryNumber = useRef(0);
   const [eventBirth, setEventBirth] = useState<PanelBirth | null>(null);
   /** 点开那一刻从 URL 读到的盘（命盘页）；非命盘页为 null */
   const [urlBirth, setUrlBirth] = useState<PanelBirth | null>(null);
@@ -94,7 +95,7 @@ export default function FloatingAsk({
       setEventBirth(detail.birth ?? null);
       setStarted(true);
       setSeed(detail.question ? {
-        id: Date.now(),
+        id: ++entryNumber.current,
         question: detail.question,
         label: detail.label,
         ...(detail.dimension ? { dimension: detail.dimension } : {}),
@@ -208,7 +209,9 @@ export default function FloatingAsk({
           ref={dialog}
           onCancel={(event) => {
             event.preventDefault();
+            const back = event.currentTarget.querySelector<HTMLButtonElement>('[data-history-back]');
             if (showConfig) setShowConfig(false);
+            else if (back) back.click();
             else close();
           }}
           onClick={(event) => {

@@ -11,13 +11,15 @@
  *  · provider 未配置 / 样本库未覆盖，**原样显示服务端给的说明**，不自己编措辞。
  */
 
-import { Fragment, useEffect, useId, useRef, useState, useTransition, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode, type SetStateAction } from 'react';
 import Link from 'next/link';
 import { useLang } from '@/lib/lang';
-import { CHAT_COPY, type ChatCopy } from '@/lib/chatCopy';
-import { streamAsk, type AskStreamVerification } from '@/lib/askStream';
+import { CHAT_COPY } from '@/lib/chatCopy';
+import { threadTitle, threadTopic, threadNumbers, topicKey, type AskThread, type AskTopic } from '@/lib/askSessions';
+import { useAskExchange } from './useAskExchange';
+import AskHistory from './AskHistory';
 import { chartKey } from '@/lib/history';
-import { useAskThread, MAX_MESSAGES, type AskMessage } from '@/lib/askThreads';
+import { useAskThread, type AskMessage } from '@/lib/askThreads';
 import { DURATION, motionStyle, preferredScrollBehavior } from '@/lib/motion';
 import Markdown from './Markdown';
 import ReadingProse from './ReadingProse';
@@ -29,7 +31,6 @@ import answerStyles from './AskAnswer.module.css';
 import MiniChart from './MiniChart';
 import QuotaWall from './QuotaWall';
 import { getChatChart, type ChatChartPayload } from '@/app/chat-chart-action';
-import { readUserConfig } from '@/lib/aiConfig';
 
 export interface AskPanelProps {
   year: number;
@@ -54,10 +55,7 @@ export interface AskPanelProps {
   subjectName?: string;
   /** 对话内嵌命盘：回答后就地渲染迷你盘，不跳走 */
   embedChart?: boolean;
-  /**
-   * bare 会话头右侧的「命盘」链接（首页传入）；不传则不显示。
-   * 会话头是整页唯一钉住的行：话题标题（点开对话抽屉）· 命盘 · AI 设置。
-   */
+  /** 追问面板内返回当前命盘的链接 */
   chartHref?: string;
   /** AI 是否就绪：会话头 ⚙ 上的红点提示 */
   aiReady?: boolean;
@@ -69,19 +67,14 @@ export interface AskPanelProps {
   sheetExtra?: ReactNode;
 }
 
-export interface AskSeed {
+export interface AskSeed extends AskTopic {
   id: number;
   question?: string;
-  dimension?: string;
-  palace?: string;
-  /** 时间层种子（中宫「就这步运追问」） */
-  time?: 'liunian' | 'daxian';
-  label?: string;
 }
 
 export interface AskQuickPrompt {
   label: string;
-  /** 英文界面下的显示名；话题建档仍用 label（中文）作稳定键，切语言不串库 */
+  /** 英文界面下的话题显示名 */
   labelEn?: string;
   question: string;
   dimension?: string;
@@ -101,24 +94,9 @@ const PRESETS = [
   '财运方面，原文给了哪些倾向？',
 ];
 
-/** 带入下一轮问题的上文轮数 */
-const CONTEXT_TURNS = 6;
-
 /** 推荐追问 chip：低反光冷玉，不用高彩紫底 */
 const CHIP_CLASS =
   'max-w-full min-h-9 whitespace-normal rounded-full border border-line bg-surface-2 px-3 py-2 text-left text-2xs leading-snug text-ink-2 transition-colors hover:border-ink-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu';
-
-/** 话题行右侧的相对日期：今天 / 昨天 / M/D */
-function relDay(ts: number, day: { today: string; yesterday: string }): string {
-  const d = new Date(ts);
-  const now = new Date();
-  const same = (a: Date, b: Date) => a.toDateString() === b.toDateString();
-  const yest = new Date(now);
-  yest.setDate(now.getDate() - 1);
-  if (same(d, now)) return day.today;
-  if (same(d, yest)) return day.yesterday;
-  return `${d.getMonth() + 1}/${d.getDate()}`;
-}
 
 /** 对话线程里的日期分隔线：今天 / 昨天 / M月D日（跨年带年份） */
 function daySepLabel(ts: number, lang: string, day: { today: string; yesterday: string }): string {
@@ -210,29 +188,6 @@ function ThinkingBlock({ thinking }: { thinking: boolean }) {
   );
 }
 
-/** 服务端返回的非 ok 状态 / 本地失败 —— 不进线程，作为临时提示展示 */
-type Transient =
-  | { kind: 'not-covered' | 'not-configured'; message: string }
-  | { kind: 'error' | 'local-error'; message: string; retryQuestion: string }
-  | {
-      kind: 'quota-exceeded';
-      message: string;
-      limit: number;
-      loggedIn: boolean;
-      packs: { id: string; asks: number; priceCny: number; priceUsd: number }[];
-      checkout: string;
-      /** 服务端是否配置了问卷解锁（CPX） */
-      survey: boolean;
-    };
-
-function suspectsOf(v: AskStreamVerification, copy: ChatCopy): string[] {
-  return [
-    ...v.suspectStars.map((s) => copy.suspectStar(s)),
-    ...v.suspectPalaces.map((s) => copy.suspectPalace(s)),
-    ...v.suspectPlacements.map((s) => copy.suspectPlacement(s)),
-  ];
-}
-
 function MessageMeta({ message }: { message: AskMessage }) {
   const [lang] = useLang();
   const copy = CHAT_COPY[lang];
@@ -267,7 +222,7 @@ function MessageMeta({ message }: { message: AskMessage }) {
   );
 }
 
-function MessageVerification({ suspects, isLatest }: { suspects: string[]; isLatest: boolean }) {
+function MessageVerification({ suspects = [], isLatest }: { suspects: string[]; isLatest: boolean }) {
   const [lang] = useLang();
   const copy = CHAT_COPY[lang];
   if (suspects.length > 0) {
@@ -292,11 +247,6 @@ function MessageVerification({ suspects, isLatest }: { suspects: string[]; isLat
   return isLatest ? <span className="sr-only" data-ask-verification="clean" /> : null;
 }
 
-/** 兼容旧版把默认问题的前 14 个字存为标题的会话，不改动本地记录。 */
-function topicName(title: string) {
-  return /^刚读完「([^」]+)」，能/.exec(title)?.[1] ?? title;
-}
-
 export default function AskPanel({
   year,
   month,
@@ -318,25 +268,14 @@ export default function AskPanel({
   sheetExtra,
 }: AskPanelProps) {
   const identity = chartKey({ year, month, day, hour, gender });
-  const {
-    messages,
-    loaded,
-    append,
-    threads,
-    archived,
-    trash,
-    storageFull,
-    activeId,
-    newThread,
-    selectThread,
-    renameThread,
-    setArchived,
-    deleteThread,
-    restoreThread,
-    destroyThread,
-    emptyTrash,
-  } = useAskThread(identity);
-  const [question, setQuestion] = useState('');
+  const history = useAskThread(identity, seed, visible);
+  const { active: activeThread, threads, storageFull, deleteThread, restoreThread } = history;
+  const activeId = activeThread?.id ?? '';
+  const messages = activeThread?.messages ?? [];
+  const [deepThink, setDeepThink] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [lastQuestion, setLastQuestion] = useState<{ id: string; text: string } | null>(null);
+  const historyButton = useRef<HTMLButtonElement>(null);
   /** 界面语言：界面骨架走 chatCopy；问句发给模型仍用中文（数据集是中文原文） */
   const [lang] = useLang();
   const copy = CHAT_COPY[lang];
@@ -344,16 +283,21 @@ export default function AskPanel({
   const presets: AskQuickPrompt[] =
     quickPrompts ?? PRESETS.map((p) => ({ label: p, question: p }));
   const labelOf = (p: AskQuickPrompt) => (lang === 'en' && p.labelEn ? p.labelEn : p.label);
-  /** 话题题名：建档用中文 label 作稳定键，展示时按语言取译名 */
-  const topicTitle = (t: { title: string }) => {
-    const name = topicName(t.title);
-    const hit = presets.find((x) => x.label === name);
-    return hit ? labelOf(hit) : name;
-  };
-  const [transient, setTransient] = useState<Transient | null>(null);
-  const [pendingQuestion, setPendingQuestion] = useState<string | null>(null);
-  /** 仅保留等待状态，无需缓存推理文本。 */
-  const [stream, setStream] = useState<{ text: string; thinking: boolean } | null>(null);
+  const { exchanges, edit, send } = useAskExchange({ year, month, day, hour, gender }, history.append, deepThink, copy);
+  const { question = '', transient, stream, pendingQuestion, queuedText, topic } = exchanges[activeId] ?? {};
+  const pending = Boolean(pendingQuestion);
+  const setQuestion = (value: SetStateAction<string>) => edit(activeId, value);
+  const focus = topic ?? (activeThread ? threadTopic(activeThread) : null);
+  const saved = threads.filter(t => t.messages.length > 0);
+  const drafts = history.drafts.flatMap(t => {
+    const exchange = exchanges[t.id];
+    const title = exchange?.pendingQuestion || exchange?.question?.trim()
+      || (exchange?.transient && 'retryQuestion' in exchange.transient && exchange.transient.retryQuestion);
+    return title ? [{ ...t, title, topic: exchange.topic ?? t.topic, updatedAt: exchange.updatedAt ?? t.updatedAt }] : [];
+  });
+  const sessions = [...saved, ...drafts].sort((a, b) => b.updatedAt - a.updatedAt);
+  const numbers = threadNumbers([...sessions, ...history.trash]);
+  const number = numbers.get(activeId);
 
   // ── 长会话：渐进渲染 ──────────────────────────────────────
   /** 首屏只渲染最近 N 条，顶部「显示更早」按页往前翻（长会话不全量进 DOM） */
@@ -361,6 +305,8 @@ export default function AskPanel({
   const [showCount, setShowCount] = useState(PAGE);
   // 换对话时回到只显示最近一页
   useEffect(() => {
+    stickRef.current = true;
+    setShowJump(false);
     setShowCount(PAGE);
     setFoldedOpen(new Set());
   }, [activeId]);
@@ -417,69 +363,68 @@ export default function AskPanel({
     setUndoToast({ id, title });
   };
 
-  /** 用户点名切换一段旧对话 */
-  const handleSelectThread = (id: string) => {
-    setFocus(null);
-    setTransient(null);
-    stickRef.current = true;
-    selectThread(id);
-  };
-  /** 新对话：空白草稿，发第一条时落库 */
-  const handleNewThread = () => {
-    setFocus(null);
-    setTransient(null);
-    newThread();
-  };
+  function hideHistory() {
+    setSheetOpen(false);
+    if (window.location.hash === '#chat-history') {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+  }
+
+  function closeHistory() {
+    hideHistory();
+    requestAnimationFrame(() => historyButton.current?.focus({ preventScroll: true }));
+  }
+
+  function handleSelectThread(thread: AskThread) {
+    history.selectThread(thread);
+    setUndoToast(null);
+    closeHistory();
+  }
+
+  // 再问相同问题时只复制文字。由用户确认发送，新会话的上文始终为空。
+  function handleNewThread(from?: AskThread) {
+    const draft = history.newThread(from ? threadTopic(from) : seed ? focus : null);
+    if (from?.messages[0]) edit(draft.id, from.messages[0].question);
+    const previous = pendingQuestion || messages.at(-1)?.question;
+    setLastQuestion(!from && previous ? { id: draft.id, text: previous } : null);
+    hideHistory();
+    setUndoToast(null);
+    if (!window.matchMedia('(pointer: coarse)').matches) {
+      requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
+    }
+  }
+
   const [expanded, setExpanded] = useState(true);
-  /** 默认快速回答，保留用户主动开启的深度思考偏好。 */
-  const [deepThink, setDeepThink] = useState(false);
   useEffect(() => {
-    if (window.localStorage.getItem('ziwei.deepThink') === '1') setDeepThink(true);
+    try { setDeepThink(localStorage.getItem('ziwei.deepThink') === '1'); } catch { /* 隐私模式 */ }
   }, []);
   const toggleDeepThink = () => {
-    setDeepThink((v) => {
-      window.localStorage.setItem('ziwei.deepThink', v ? '0' : '1');
-      return !v;
-    });
+    setDeepThink(!deepThink);
+    try { localStorage.setItem('ziwei.deepThink', deepThink ? '0' : '1'); } catch { /* 只在本页生效 */ }
   };
-  /** 同一话题内的后续问题也保留原来的宫位或运限。 */
-  const [focus, setFocus] = useState<AskSeed | null>(seed ?? null);
-  const [pending, startTransition] = useTransition();
   const resultId = useId();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const lastMessageRef = useRef<HTMLDivElement>(null);
   const pendingRef = useRef<HTMLDivElement>(null);
-  const drafts = useRef(new Map<string, string>());
-  const consumedSeedRef = useRef<number | null>(null);
   /** 聊天滚动容器：流式输出时跟滚用 */
   const scrollRef = useRef<HTMLDivElement>(null);
-  /** 请求进行中的同步标记 —— 排队下一条用（pending 要等渲染才更新，靠不住） */
-  const busyRef = useRef(false);
-  /** 回答没结束时又发的问题：先排队，这条结束后自动发出（ref 存值防闭包旧值，state 只管显示） */
-  const queuedRef = useRef<string | null>(null);
-  const [queuedText, setQueuedText] = useState<string | null>(null);
   /** 对话内嵌盘：服务端算好后缓存，展开时渲染 */
   const [miniChart, setMiniChart] = useState<ChatChartPayload | null>(null);
   const [chartLayer, setChartLayer] = useState<'natal' | 'liunian'>('natal');
   /** 展开了迷你盘的消息 id */
   const [chartOpenFor, setChartOpenFor] = useState<string | null>(null);
 
-  /** 对话抽屉：话题列表 / 新话题 / 档案 / AI 设置入口，都收在这里 */
-  const [sheetOpen, setSheetOpen] = useState(false);
-  /** 抽屉里「⋯」展开操作菜单的对话 id（一次只开一行） */
-  const [menuFor, setMenuFor] = useState<string | null>(null);
-  /** 已归档 / 已删除两个折叠区的展开态 */
-  const [archivedOpen, setArchivedOpen] = useState(false);
-  const [trashOpen, setTrashOpen] = useState(false);
-  const activeThread = threads.find((t) => t.id === activeId) ?? null;
-  const heading = focus?.label
-    ? (lang === 'en' ? DIMENSION_EN[focus.dimension ?? ''] ?? topicTitle({ title: focus.label }) : focus.label)
-    : activeThread ? topicTitle(activeThread) : subjectName;
   const zh = lang === 'zh';
+  function topicLabel(topic?: AskTopic | null) {
+    if (zh || !topic) return topic?.label;
+    return DIMENSION_EN[topic.dimension ?? ''] ?? presets.find(p => p.label === topic.label)?.labelEn ?? topic.label;
+  }
+  const heading = topicLabel(focus) || subjectName || (zh ? '问大师' : 'Ask');
   const voice = useDictation(zh, bare && visible && !sheetOpen
     ? JSON.stringify([identity, activeId, focus?.label, seed?.id]) : null, transcript => {
     setQuestion(draft => draft + (draft && !zh ? ' ' : '') + transcript);
   });
+  const reuse = lastQuestion?.id === activeId && !question && !voice.active ? lastQuestion.text : '';
   const micLabel = voice.active ? (zh ? '结束听写' : 'Stop dictation') : (zh ? '语音输入' : 'Dictate');
   const tooLong = question.length > 2000;
   const inputText = voice.preview ? question + (!zh && question ? ' ' : '') + voice.preview : question;
@@ -502,10 +447,14 @@ export default function AskPanel({
       cancelAnimationFrame(frame);
       window.visualViewport?.removeEventListener('resize', resize);
     };
-  }, [inputText, visible, expanded]);
+  }, [inputText, visible, expanded, activeId]);
 
   useEffect(() => {
     function expandFromHash() {
+      if (!onDismiss && window.location.hash === '#chat-history') {
+        setSheetOpen(true);
+        return;
+      }
       if (window.location.hash !== '#ask-panel') return;
       setExpanded(true);
       window.requestAnimationFrame(() => {
@@ -529,27 +478,9 @@ export default function AskPanel({
     };
   }, [embedChart, miniChart, year, month, day, hour, gender]);
 
-  // 切换文章时找回对应会话。尚未发送的内容只存内存，不把其他主题的草稿带过来。
   useEffect(() => {
-    if (!visible) {
-      setSheetOpen(false);
-      return;
-    }
-    if (!loaded || pending || queuedText || !onDismiss || consumedSeedRef.current === (seed?.id ?? 0)) return;
-    consumedSeedRef.current = seed?.id ?? 0;
-    const title = seed?.label ?? '';
-    if (title !== (focus?.label ?? '')) {
-      drafts.current.set(focus?.label ?? '', question);
-      setQuestion(drafts.current.get(title) ?? '');
-      setTransient(null);
-    }
-    setFocus(seed ?? null);
-    const thread = threads.find(t => topicName(t.title) === title);
-    if (thread && thread.id !== activeId) {
-      stickRef.current = true;
-      selectThread(thread.id);
-    } else if (title && !thread && activeId && activeId !== '__draft__') newThread();
-  }, [visible, pending, queuedText, loaded, onDismiss, seed, focus, threads, activeId, newThread, selectThread, question]);
+    if (!visible) setSheetOpen(false);
+  }, [visible]);
 
   // 一次只跟到当前提问的开头。长回复生成时，读者可以停在第一段。
   const stickRef = useRef(true);
@@ -564,7 +495,7 @@ export default function AskPanel({
     };
     el.addEventListener('scroll', onScroll, { passive: true });
     return () => el.removeEventListener('scroll', onScroll);
-  }, [bare, visible]);
+  }, [bare, visible, !!activeId]);
 
   useEffect(() => {
     if (!visible) return;
@@ -582,169 +513,23 @@ export default function AskPanel({
       setShowJump(el.scrollHeight - el.scrollTop - el.clientHeight > 240);
     });
     return () => cancelAnimationFrame(frame);
-  }, [pendingQuestion, latestId, stream, transient, visible]);
+  }, [activeId, pendingQuestion, latestId, stream, transient, visible]);
 
-  /** 话题即对话：点话题芯片 = 切到（或新建）这个话题的专属对话再发问。
-      例外：刚从「新对话」落到草稿态时，即使这个话题聊过也另起一条 —— 不然点了「新对话」
-      又被拽回旧对话，等于没法开新对话。生成中的回答还在写旧话题时不切换，排队即可 */
-  function submitInTopic(label: string, q: string, focus?: { dimension?: string; palace?: string; time?: 'liunian' | 'daxian' }) {
-    if (busyRef.current) {
-      submit(q, focus);
-      return;
-    }
-    const draft = activeId === '__draft__';
-    const existing = !draft ? threads.find((t) => t.title === label) : undefined;
-    const inTopic = !draft && threads.some((t) => t.id === activeId && t.title === label);
-    if (!inTopic) {
-      if (existing) {
-        handleSelectThread(existing.id);
-      } else {
-        handleNewThread();
-      }
-    }
-    submit(q, focus, label);
-  }
-
-  function submit(
-    q: string,
-    chipFocus?: { dimension?: string; palace?: string; time?: 'liunian' | 'daxian' },
-    topic?: string,
-  ) {
-    const text = q.trim();
-    if (!text) return;
+  function submit(q: string, chip?: AskTopic) {
+    if (!q.trim() || !activeThread) return;
     if (voice.active) voice.cancel();
     else voice.clear();
-
-    // 回答还没结束时又点了发送 —— 排队，这条结束后自动发出（占位符承诺过"可以先把下一句打好"）
-    if (busyRef.current) {
-      if (!queuedRef.current) {
-        queuedRef.current = text;
-        setQueuedText(text);
-        setQuestion('');
-      }
-      // 已有一条在排队 —— 输入框里新打的字保留，等这条结束再发
-      return;
-    }
-    busyRef.current = true;
-    stickRef.current = true; // 新问题从头跟滚
-
-    if (q === question) setQuestion('');
-    setTransient(null);
-    setPendingQuestion(text);
+    stickRef.current = true;
     setExpanded(true);
-
-    const fd = new FormData();
-    fd.set('question', text);
-    fd.set('year', String(year));
-    fd.set('month', String(month));
-    fd.set('day', String(day));
-    fd.set('hour', String(hour));
-    fd.set('gender', gender);
-    // 用户自配 AI provider：随请求带给服务端临时构造（配置只在本机）
-    const uai = readUserConfig();
-    if (uai) {
-      fd.set('ai_kind', uai.kind);
-      if (uai.baseUrl) fd.set('ai_base_url', uai.baseUrl);
-      fd.set('ai_key', uai.apiKey);
-      fd.set('ai_model', uai.model);
-      fd.set('ai_max_tokens', String(uai.maxTokens));
-    }
-    const effectiveFocus = chipFocus ?? focus;
-    if (effectiveFocus?.dimension) fd.set('dimension', effectiveFocus.dimension);
-    if (effectiveFocus?.palace) fd.set('palace', effectiveFocus.palace);
-    if (effectiveFocus?.time) {
-      fd.set('time', effectiveFocus.time);
-      if (effectiveFocus.time === 'liunian') fd.set('targetYear', String(new Date().getFullYear()));
-    }
-    fd.set(
-      'turns',
-      JSON.stringify(
-        messages
-          .slice(-CONTEXT_TURNS)
-          .map((m) => ({ question: m.question, answer: m.answer })),
-      ),
-    );
-    fd.set('thinking', deepThink ? 'enabled' : 'disabled');
-
-    startTransition(async () => {
-      try {
-        await streamAsk(fd, {
-          onDelta: (t) =>
-            setStream((s) => ({
-              text: (s?.text ?? '') + t,
-              thinking: s?.thinking ?? false,
-            })),
-          onThinking: () => setStream(s => s ?? { text: '', thinking: true }),
-          onDone: (p) => {
-            // 空正文不落库（服务端已自动加重试，走到这里说明兜底也失效了）
-            if (!p.answer.trim()) {
-              setTransient({
-                kind: 'error',
-                message: copy.emptyAnswer,
-                retryQuestion: text,
-              });
-              setStream(null);
-              return;
-            }
-            append(
-              {
-                question: text,
-                answer: p.answer,
-                cited: p.cited,
-                suspects: suspectsOf(p.verification, copy),
-                ...(p.model ? { model: p.model } : {}),
-                ...(p.source ? { source: p.source } : {}),
-              },
-              topic ?? focus?.label,
-            );
-            setStream(null);
-          },
-          onNotCovered: (message) => {
-            setTransient({ kind: 'not-covered', message });
-            setStream(null);
-          },
-          onError: (message) => {
-            setTransient({ kind: 'error', message, retryQuestion: text });
-            setStream(null);
-          },
-          onQuotaExceeded: (p) => {
-            // 额度墙：不是普通报错 —— 说清为什么被墙 + 流量包入口 + 问卷入口
-            setTransient({
-              kind: 'quota-exceeded',
-              message: p.message,
-              limit: p.limit,
-              loggedIn: p.loggedIn,
-              packs: p.packEntry.packs,
-              checkout: p.packEntry.checkout,
-              survey: p.survey,
-            });
-            setStream(null);
-          },
-        });
-      } catch {
-        setTransient({
-          kind: 'local-error',
-          message: copy.requestFailed,
-          retryQuestion: text,
-        });
-      } finally {
-        setPendingQuestion(null);
-        setStream(null);
-        busyRef.current = false;
-      }
-    });
+    // 话题只决定模型参考哪一篇。新建、续聊、切换由会话 id 决定。
+    const topic = chip && !messages.length
+      ? { label: chip.label, dimension: chip.dimension, time: chip.time, palace: chip.palace }
+      : focus;
+    if (lastQuestion?.id === activeId) setLastQuestion(null);
+    void send({ ...activeThread, topic }, q);
   }
 
-  // 等上一条真正写入会话后再发送，确保追问能带上刚收到的回答。
-  useEffect(() => {
-    if (pending || !queuedText || !queuedRef.current) return;
-    queuedRef.current = null;
-    setQueuedText(null);
-    if (transient) setQuestion(draft => [queuedText, draft].filter(Boolean).join('\n'));
-    else submit(queuedText);
-  }, [pending, queuedText, transient]);
-
-  if (!available) return null;
+  if (!available || !activeThread) return null;
 
   // 深度思考开关：低频设置，收在对话抽屉里
   const deepThinkChip = (
@@ -844,30 +629,31 @@ export default function AskPanel({
           </div>
         )}
 
-        {/* 本机存储写不进去：明示 + 指引清理（以前静默丢回答） */}
-        {storageFull && (
-          <div
-            className="mb-3 rounded-lg border border-lineSoft bg-surface-2 px-4 py-3"
-            role="alert"
-          >
-            <p className="text-xs leading-relaxed text-danger">{copy.storageFull}</p>
-          </div>
+        {sheetOpen && (
+          <AskHistory
+            history={history} sessions={sessions} exchanges={exchanges} numbers={numbers}
+            onOpen={handleSelectThread} onNew={handleNewThread} onDelete={handleDeleteThread}
+            onBack={closeHistory} subjectName={subjectName} topicLabel={topicLabel}
+            sheetExtra={sheetExtra} deepThinkChip={deepThinkChip}
+          />
         )}
-
+        <div className={bare ? chat.pane : undefined} inert={sheetOpen || undefined}>
+        {storageFull && <p className={chat.warning} role="alert">{copy.storageFull}</p>}
         {bare && (
-          <div className={chat.bar} onKeyDown={event => {
-            if (event.key === 'Escape' && sheetOpen) {
-              event.preventDefault();
-              setSheetOpen(false);
-            }
-          }}>
-            <button type="button" className={chat.history} disabled={pending} onClick={() => setSheetOpen(v => !v)}
-              aria-haspopup="dialog" aria-expanded={sheetOpen} aria-label={copy.manageAria} title={copy.manageAria}>
-              <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <div className={chat.bar}>
+            <button type="button" ref={historyButton} className={chat.history} onClick={() => setSheetOpen(true)}
+              aria-haspopup="dialog" aria-expanded={sheetOpen} aria-label={copy.manageAria} data-ask-history>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M3 4v6h6M3.4 10A9 9 0 1 1 4 16M12 7v5l3 2"/>
               </svg>
-              <strong>{zh ? '问大师' : 'Ask'}</strong>
-              {heading && <span>· {heading}</span>}
+              {zh ? '历史' : 'History'}
+              {sessions.length > 0 && <span>{sessions.length}</span>}
+            </button>
+            <button className={chat.newChat} type="button" onClick={() => handleNewThread()} data-new-chat>
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+                <path d="M10 3v14M3 10h14"/>
+              </svg>
+              {copy.newChatTitle}
             </button>
             {showJump && (
               <button type="button" onClick={jumpToBottom} aria-label={copy.backToBottom}
@@ -893,238 +679,13 @@ export default function AskPanel({
               </button>
             )}
 
-            {/* 对话管理跟随面板，独立滚动。 */}
-            {sheetOpen && (
-              <>
-                <button
-                  type="button"
-                  tabIndex={-1} aria-hidden="true"
-                  onClick={() => setSheetOpen(false)}
-                  className="absolute inset-0 z-20 cursor-default rounded-xl bg-ink/25"
-                />
-                <div
-                  role="dialog"
-                  aria-label={copy.manageAria}
-                  className={chat.menu}
-                >
-                  {/* ① 对话：当前盘下的所有话题 */}
-                  <section aria-label={copy.conversationsOf()}>
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="truncate px-1 font-semibold">{copy.conversationsOf(subjectName)}</h3>
-                      <button type="button" aria-label={copy.closeSheetAria} className={chat.icon}
-                        onClick={() => setSheetOpen(false)}>
-                        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="m5 5 14 14M5 19 19 5"/></svg>
-                      </button>
-                    </div>
-                    {threads.length === 0 ? (
-                      <p className="px-1 text-2xs leading-relaxed text-ink-3">
-                        {copy.noConversationsHint}
-                      </p>
-                    ) : (
-                      <ul>
-                        {threads.map((t) => {
-                          const isActive = t.id === activeId;
-                          return (
-                            <li key={t.id}>
-                              <div className="flex items-center gap-0.5">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    handleSelectThread(t.id);
-                                    setSheetOpen(false);
-                                  }}
-                                  aria-current={isActive || undefined}
-                                  className={`flex min-w-0 flex-1 items-baseline gap-2 rounded-lg px-2.5 py-2 text-left transition-colors ${
-                                    isActive
-                                      ? 'bg-zhu-soft text-ink'
-                                      : 'text-ink-2 hover:bg-surface-2 hover:text-ink'
-                                  }`}
-                                >
-                                  <span className="min-w-0 flex-1 truncate font-serif text-sm">{topicTitle(t)}</span>
-                                  <span className="shrink-0 text-2xs text-ink-3">
-                                    {relDay(t.updatedAt, copy)} · {copy.msgCount(t.messages.length)}
-                                  </span>
-                                </button>
-                                {/* 「⋯」操作菜单：重命名 / 归档 / 删除收进二级，不再给误触留机会 */}
-                                <button
-                                  type="button"
-                                  aria-label={`${copy.threadActions}：${topicTitle(t)}`}
-                                  aria-expanded={menuFor === t.id}
-                                  onClick={() => setMenuFor((cur) => (cur === t.id ? null : t.id))}
-                                  className="shrink-0 self-center rounded-full px-2 py-1.5 text-2xs text-ink-3/70 transition-colors hover:bg-surface-2 hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu"
-                                >
-                                  ⋯
-                                </button>
-                              </div>
-                              {menuFor === t.id && (
-                                <div className="mx-2 mb-1 flex gap-1 rounded-lg border border-lineSoft bg-paper/60 px-2 py-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const next = window.prompt(copy.renameThreadPrompt, topicTitle(t));
-                                      if (next !== null) renameThread(t.id, next);
-                                      setMenuFor(null);
-                                    }}
-                                    className="rounded-md px-2.5 py-1.5 text-2xs text-ink-2 transition-colors hover:bg-surface hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu"
-                                  >
-                                    {copy.renameThread}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setArchived(t.id, true);
-                                      setMenuFor(null);
-                                    }}
-                                    className="rounded-md px-2.5 py-1.5 text-2xs text-ink-2 transition-colors hover:bg-surface hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu"
-                                  >
-                                    {copy.archiveThread}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      handleDeleteThread(t.id, topicTitle(t));
-                                      setMenuFor(null);
-                                    }}
-                                    className="rounded-md px-2.5 py-1.5 text-2xs text-danger/80 transition-colors hover:bg-surface hover:text-danger focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu"
-                                  >
-                                    {copy.deleteThread}
-                                  </button>
-                                </div>
-                              )}
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    )}
-
-                    {/* 已归档：不删数据，只是不占主列表；随时恢复 */}
-                    {archived.length > 0 && (
-                      <div className="mt-2">
-                        <button
-                          type="button"
-                          onClick={() => setArchivedOpen((v) => !v)}
-                          aria-expanded={archivedOpen}
-                          className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-2xs text-ink-3 transition-colors hover:bg-surface-2 hover:text-ink-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu"
-                        >
-                          <span>{copy.archivedSection(archived.length)}</span>
-                          <span aria-hidden="true" className={`transition-transform ${archivedOpen ? 'rotate-180' : ''}`}>▾</span>
-                        </button>
-                        {archivedOpen && (
-                          <ul>
-                            {archived.map((t) => (
-                              <li key={t.id} className="flex items-center gap-0.5">
-                                <button
-                                  type="button"
-                                  onClick={() => setArchived(t.id, false)}
-                                  title={copy.unarchiveThread}
-                                  className="flex min-w-0 flex-1 items-baseline gap-2 rounded-lg px-2.5 py-2 text-left text-ink-3 transition-colors hover:bg-surface-2 hover:text-ink"
-                                >
-                                  <span className="min-w-0 flex-1 truncate font-serif text-sm">{topicTitle(t)}</span>
-                                  <span className="shrink-0 text-2xs text-ink-3">
-                                    {relDay(t.updatedAt, copy)} · {copy.msgCount(t.messages.length)}
-                                  </span>
-                                </button>
-                                <button
-                                  type="button"
-                                  aria-label={`${copy.unarchiveThread}：${topicTitle(t)}`}
-                                  onClick={() => setArchived(t.id, false)}
-                                  className="shrink-0 self-center rounded-full px-2 py-1.5 text-2xs text-ink-3/70 transition-colors hover:bg-surface-2 hover:text-zhu focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu"
-                                >
-                                  {copy.restoreThread}
-                                </button>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </div>
-                    )}
-
-                    {/* 已删除（回收站）：30 天内可恢复，也可彻底删 */}
-                    {trash.length > 0 && (
-                      <div className="mt-2">
-                        <div className="flex items-center justify-between">
-                          <button
-                            type="button"
-                            onClick={() => setTrashOpen((v) => !v)}
-                            aria-expanded={trashOpen}
-                            className="flex flex-1 items-center justify-between rounded-lg px-2.5 py-1.5 text-2xs text-ink-3 transition-colors hover:bg-surface-2 hover:text-ink-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu"
-                          >
-                            <span>{copy.trashSection(trash.length)}</span>
-                            <span aria-hidden="true" className={`transition-transform ${trashOpen ? 'rotate-180' : ''}`}>▾</span>
-                          </button>
-                          {trashOpen && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (window.confirm(copy.emptyTrashConfirm)) emptyTrash();
-                              }}
-                              className="shrink-0 rounded-lg px-2 py-1.5 text-2xs text-danger/80 transition-colors hover:text-danger focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu"
-                            >
-                              {copy.emptyTrash}
-                            </button>
-                          )}
-                        </div>
-                        {trashOpen && (
-                          <ul>
-                            {trash.map((t) => (
-                              <li key={t.id} className="flex items-center gap-0.5">
-                                <span className="min-w-0 flex-1 truncate px-2.5 py-2 font-serif text-sm text-ink-3">
-                                  {topicTitle(t)}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => restoreThread(t.id)}
-                                  className="shrink-0 self-center rounded-full px-2 py-1.5 text-2xs text-ink-3/70 transition-colors hover:bg-surface-2 hover:text-zhu focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu"
-                                >
-                                  {copy.restoreThread}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => destroyThread(t.id)}
-                                  className="shrink-0 self-center rounded-full px-2 py-1.5 text-2xs text-danger/70 transition-colors hover:bg-surface-2 hover:text-danger focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu"
-                                >
-                                  {copy.destroyThread}
-                                </button>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </div>
-                    )}
-                  </section>
-
-                  {/* ② 开个新话题：话题芯片在空态卡片里已有，这里只给一个干净的入口 */}
-                  <section aria-label={copy.newTopic} className="mt-3 border-t border-lineSoft pt-3">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        handleNewThread();
-                        setSheetOpen(false);
-                        window.requestAnimationFrame(() => textareaRef.current?.focus());
-                      }}
-                      disabled={pending}
-                      className="flex w-full items-center gap-2 rounded-lg border border-dashed border-line px-3 py-2.5 text-left text-xs text-ink-2 transition-colors hover:border-zhu hover:text-zhu focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <span aria-hidden="true">＋</span>
-                      {copy.newChatTitle}
-                    </button>
-                  </section>
-
-                  {/* ③ 当前这张盘：档案信息（宿主页提供） */}
-                  {sheetExtra && (
-                    <section aria-label={copy.currentChart} className="mt-3 border-t border-lineSoft pt-3">
-                      <p className="mb-1 px-1 text-2xs text-ink-3">{copy.currentChart}</p>
-                      {sheetExtra}
-                    </section>
-                  )}
-
-                  {/* ④ 当前对话的次要操作 */}
-                  <section className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-lineSoft pt-3">
-                    {deepThinkChip}
-                  </section>
-                </div>
-              </>
-            )}
+          </div>
+        )}
+        {bare && (messages.length > 0 || pending) && (
+          <div className={chat.sessionLine} data-current-chat>
+            <b>{heading}</b>
+            <span>{threadTitle(activeThread) || pendingQuestion}</span>
+            {number && <strong>{zh ? '第 ' + number + ' 段' : '#' + number}</strong>}
           </div>
         )}
 
@@ -1141,13 +702,23 @@ export default function AskPanel({
             <div className={chat.welcome} data-typing={question.trim() ? true : undefined} data-ask-welcome>
               <div className={chat.greeting}>
                 <span className="reaction" data-mood="listen" aria-hidden="true" />
-                <h3 lang={lang}>{zh ? '你说，我听着呢！' : 'What’s on your mind?'}</h3>
+                <div>
+                  <div className={chat.context}>
+                    <span>{heading}</span>
+                    {reuse && (
+                      <button type="button" data-reuse-question onClick={() => { setQuestion(reuse); textareaRef.current?.focus(); }}>
+                        {zh ? '带入上一问' : 'Reuse question'}
+                      </button>
+                    )}
+                  </div>
+                  <h3 lang={lang}>{zh ? '你说，我听着呢！' : 'What’s on your mind?'}</h3>
+                </div>
               </div>
               {!question.trim() && (focus
-                ? askPrompts(focus, lang).map(question => ({ question, send: () => submit(question) }))
+                ? askPrompts({ ...focus, question: topicKey(seed) === topicKey(focus) ? seed?.question : undefined }, lang).map(question => ({ question, send: () => submit(question) }))
                 : presets.filter(p => !quickPrompts || p.featured).slice(0, 3).map(p => {
                     const prompt = zh ? p.question.split('？')[0] + '？' : p.hintEn ?? labelOf(p);
-                    return { question: prompt, send: () => submitInTopic(p.label, prompt, p) };
+                    return { question: prompt, send: () => submit(prompt, p) };
                   })
               ).map(({question: prompt, send}) => (
                 <button key={prompt} type="button" className={chat.prompt} data-ask-prompt
@@ -1192,11 +763,6 @@ export default function AskPanel({
           )}
 
           <div className="space-y-5">
-            {messages.length >= MAX_MESSAGES && (
-              <p className="rounded-lg border border-lineSoft bg-surface/70 px-3 py-2 text-2xs leading-relaxed text-ink-3">
-                {copy.maxNotice(MAX_MESSAGES)}
-              </p>
-            )}
             {/* 长会话：更早的消息按页往前翻，不全量进 DOM */}
             {earlierCount > 0 && (
               <p className="text-center">
@@ -1425,26 +991,6 @@ export default function AskPanel({
           )}
         </div>
 
-        {/* 删除对话的撤销条：回收站里还有，一键恢复 */}
-        {undoToast && (
-          <div
-            role="status"
-            className="pointer-events-auto absolute bottom-24 left-1/2 z-10 flex -translate-x-1/2 items-center gap-3 rounded-full bg-ink px-4 py-2 text-xs text-paper shadow-[0_8px_24px_rgba(36,33,29,0.3)]"
-          >
-            <span className="max-w-48 truncate">{copy.deletedToast(undoToast.title)}</span>
-            <button
-              type="button"
-              onClick={() => {
-                restoreThread(undoToast.id);
-                setUndoToast(null);
-              }}
-              className="shrink-0 font-medium text-white underline underline-offset-2 transition-colors hover:text-zhu-soft focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-            >
-              {copy.undo}
-            </button>
-          </div>
-        )}
-
         {bare ? (
           <div className={chat.composer}>
             {(tooLong || voice.status) && <div className={chat.dictation} role="status">
@@ -1587,7 +1133,7 @@ export default function AskPanel({
             <button
               type="button"
               onClick={() => {
-                if (activeThread) handleDeleteThread(activeThread.id, topicTitle(activeThread));
+                if (activeThread) handleDeleteThread(activeThread.id, threadTitle(activeThread));
               }}
               className="inline-flex min-h-9 items-center rounded-lg px-3 py-2 text-2xs text-ink-2 transition-colors hover:text-danger focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zhu"
             >
@@ -1597,6 +1143,27 @@ export default function AskPanel({
         )}
         </>
         )}
+        </div>
+        {/* 删除对话的撤销条：回收站里还有，一键恢复 */}
+        {undoToast && (
+          <div
+            role="status"
+            className={chat.toast}
+          >
+            <span className="max-w-48 truncate">{copy.deletedToast(undoToast.title)}</span>
+            <button
+              type="button"
+              onClick={() => {
+                restoreThread(undoToast.id);
+                setUndoToast(null);
+              }}
+              className="shrink-0 font-medium text-white underline underline-offset-2 transition-colors hover:text-zhu-soft focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+            >
+              {copy.undo}
+            </button>
+          </div>
+        )}
+
       </div>
 
       {!bare && (

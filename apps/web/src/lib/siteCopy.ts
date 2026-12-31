@@ -36,7 +36,7 @@ const SIHUA_EN: Record<string, string> = {
 };
 
 /** 十三维解读的中英文（中文与引擎的 DIMENSION_LABELS 逐字一致） */
-const DIMENSION_TEXT: Record<string, { zh: string; en: string }> = {
+export const DIMENSION_TEXT: Record<string, { zh: string; en: string }> = {
   overview: { zh: '命格总览', en: 'Chart overview' },
   personality: { zh: '性格', en: 'Personality' },
   love: { zh: '感情', en: 'Love & relationships' },

@@ -132,11 +132,12 @@ export default function ComicHome({ profile, history, onPick, errorText }: {
         </div>
         {profile && (
           <div className={styles.profile}>
-            <label>{zh ? '当前星盘' : 'Chart'}
+            <label><span>{zh ? '当前星盘' : 'Chart'}</span>
               <select value={profile.id} onChange={(event) => onPick(event.target.value)}>
                 {history.map((p) => <option key={p.id} value={p.id}>{shortLabel(p)}</option>)}
               </select>
             </label>
+            <Link href="/?view=chat#chat-history" data-home-history prefetch={false}>{zh ? '历史对话' : 'History'}</Link>
             {chart && <Link href={chart}>{zh ? '看命盘' : 'View'}</Link>}
             <Link href="/new">{zh ? '＋ 新排盘' : '+ New'}</Link>
           </div>
